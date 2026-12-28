@@ -529,6 +529,14 @@ button.op{font-size:inherit}
 .dots.show{direction:ltr}.dots.show b{font-size:2.4rem;line-height:1;width:1.7rem;text-align:center;color:#ffcf5c}.dots.many.show b{font-size:1.7rem;width:1.3rem}
 .mcode .b{vertical-align:middle;margin:0 .3rem}
 @media (orientation:portrait){.cb{width:auto}.cb .row{flex-direction:column}}
+
+.ck{display:flex;align-items:center;margin-top:.9rem;font-size:1.35rem;text-align:right}.ck input{width:2rem;height:2rem;margin:0 0 0 .7rem;flex-shrink:0}
+.devs small{color:#c9d2f5}.ip{font-size:1.45rem;color:#ffcf5c;white-space:nowrap}
+.duo{max-width:62rem}
+
+.em{word-break:break-all}
+@media (orientation:portrait){.devs tr{display:flex;flex-wrap:wrap;align-items:center}.devs tr:first-child{display:none}.devs td{flex:1 1 40%}.em+td .row{flex-direction:column}}
+@media (orientation:portrait){.devs tr{background:#151e4e;border-radius:1rem;margin-bottom:.8rem;padding:.4rem}.devs td{background:none!important;border-radius:0!important}}
 </style>
 </head>
 <body>
@@ -1087,7 +1095,7 @@ function freshState() {
   for (i = 0; i < st.length; i++) st[i] = blankPlayer(st[i].id, st[i].name, st[i].classCode);
   for (i = 1; i <= 5; i++) models.push({ id: "m_" + i, name: "نموذج " + i });
   models.push({ id: "m_6", name: "أسئلة جديدة" });
-  return { v: 3, players: st, models: models, custom: [], hiddenIds: {}, offModels: {}, seen: {}, qs: {}, matches: [], rounds: 0, tour: null, sync: null, pin: "", rec: "", hist: {}, les: {}, cw: {}, auth: {}, me: null,
+  return { v: 3, players: st, models: models, custom: [], hiddenIds: {}, offModels: {}, seen: {}, qs: {}, matches: [], rounds: 0, tour: null, sync: null, hist: {}, les: {}, cw: {}, me: null, ses: null, staff: [],
     set: { qTime: 30, wpTime: 180, qCount: 10, help: 2, sound: true, lite: false, ui: "m" } };
 }
 /* يقبل أي نسخة سابقة أو بيانات ناقصة، ويصلح كل حقل على حدة */
@@ -1158,14 +1166,13 @@ function cleanState(d) {
     f.tour.t = f.tour.t ? clampInt(f.tour.t, LIM.t[0], LIM.t[1], f.set.qTime) : 0;
   }
   copyStats(f, d);
-  if (d.auth && typeof d.auth === "object") ["a", "t"].forEach(function(k) { if (/^L[0-9a-f]{64}$/.test(d.auth[k])) f.auth[k] = d.auth[k]; });
-  if (d.auth && d.auth.local) f.auth.local = true;
-  if (d.me && typeof d.me === "object" && d.me.id && d.me.name && /^L[0-9a-f]{64}$/.test(d.me.k)) f.me = { id: String(d.me.id), name: String(d.me.name), cls: String(d.me.cls || ""), k: d.me.k };
+  if (d.me && typeof d.me === "object" && d.me.id && d.me.name && /^[0-9a-f]{64}$/.test(d.me.tok)) f.me = { id: String(d.me.id), name: String(d.me.name), cls: String(d.me.cls || ""), tok: d.me.tok };
+  if (d.ses && typeof d.ses === "object" && d.ses.id && d.ses.n && /^[0-9a-f]{64}$/.test(d.ses.tok)) f.ses = { id: String(d.ses.id), n: String(d.ses.n), r: d.ses.r === "a" ? "a" : "t", tok: d.ses.tok };
+  if (d.staff instanceof Array) f.staff = d.staff.filter(function(p) { return p && p.id && p.n; });
   if (d.sync && /^\d{16}$/.test(d.sync.code)) {
     f.sync = { code: d.sync.code, ep: typeof d.sync.ep === "string" ? d.sync.ep : "", ids: d.sync.ids && typeof d.sync.ids === "object" ? d.sync.ids : {},
       q: d.sync.q instanceof Array ? d.sync.q.filter(function(e) { return e && typeof e === "object" && typeof e.id === "string"; }) : [] };
   }
-  if (/^\d{4}$/.test(d.pin) && /^\d{6}$/.test(d.rec)) { f.pin = d.pin; f.rec = d.rec; }
   var st = d.set || {}, old = d.settings || {};
   f.set.qTime = clampInt(st.qTime, LIM.t[0], LIM.t[1], 30);
   f.set.wpTime = clampInt(st.wpTime, LIM.wt[0], LIM.wt[1], 180);
@@ -2024,7 +2031,6 @@ function emit(e) {
   save();
   if (linked()) syncSoon(50);
 }
-function wrapEv(e) { return { i: e.id, d: JSON.stringify(e) }; }
 function readEv(w) {
   try { var e = JSON.parse(w.d); return e && typeof e === "object" && typeof e.id === "string" ? e : null; } catch (x) { return null; }
 }
@@ -2075,11 +2081,18 @@ function syncNow() {
   });
 }
 function pushQ() {
-  if (!S.sync.q.length) { pull(); return; }
-  var e = S.sync.q[0];
-  http("POST", roomPath("/ev/" + S.sync.ep), wrapEv(e), function(ok, st) {
-    if (!ok) { syncDone(false, st === 401 || st === 403 ? "رفضت قاعدة البيانات الحفظ" : ""); return; }
-    S.sync.q = S.sync.q.filter(function(x) { return x.id !== e.id; });
+  if (!S.sync.q.length || !token()) { pull(); return; }
+  var L = S.sync.q.slice(0, 20), sent = {}, gen = Y.gen;
+  L.forEach(function(e) { sent[e.id] = 1; });
+  api("ev", { tok: token(), ep: S.sync.ep, e: L }, function(o) {
+    if (gen !== Y.gen) return;
+    if (!o.ok) {
+      if (o.e === "epoch") { S.sync.ep = S.sync.ep || ""; syncDone(false, "جارٍ التحديث"); return; }
+      syncDone(false, o.e === "net" ? "" : apiMsg(o).replace(/\.$/, ""));
+      if (o.e === "auth") sesDead();
+      return;
+    }
+    S.sync.q = S.sync.q.filter(function(x) { return !sent[x.id]; });
     save();
     pushQ();
   });
@@ -2109,28 +2122,12 @@ function pull() {
     if (changed) save();
     syncDone(true);
     if (changed) syncRefresh();
-    pubSend();
   });
 }
 /* ===== لوحة المراكز العامة =====
    نسخة للعرض فقط من المراكز، يقرؤها أي زائر دون رمز. لا تحوي رمز المدرسة ولا الرموز، ولا تُقرأ عودةً إلى النتائج الأصلية،
-   فلا يستطيع أحد من خلالها تعديل النتائج أو تصفيرها. تنشرها الأجهزة المربوطة بعد كل مزامنة. */
-var PUB = "/rooms/P19a51be64932926b4686d0e93f71e573.json", PB = { d: null, raw: "", err: false, busy: false, at: 0, sent: "", timer: 0 };
-function pubSend() {
-  if (!linked() || S.sync.q.length || PB.busy) return;
-  var o = { h: sha256("pub|" + S.sync.code), e: S.sync.ep, n: S.rounds, cw: S.cw || {}, p: S.players.filter(function(p) { return p.matches > 0; }).map(function(p) { return [p.id, p.name, p.classCode, p.score, p.correct, p.answered, p.matches, p.wins]; }) }, raw = JSON.stringify(o);
-  if (raw === PB.sent) return;
-  PB.busy = true;
-  setTimeout(function() { PB.busy = false; }, 45000);
-  http("GET", PUB, undefined, function(ok, d) {
-    var r = null;
-    if (!ok) { PB.busy = false; return; }
-    try { r = JSON.parse(d); } catch (e) {}
-    /* لا تُستبدل لوحة مدرسة أخرى إلا من المشرف، ولا نتائج أحدث بأقدم منها */
-    if (r && r.h && (r.h !== o.h ? !(V.role === "admin" && V.vk) : r.e > o.e || r.e === o.e && r.n > o.n)) { PB.busy = false; return; }
-    http("PUT", PUB, raw, function(ok2) { PB.busy = false; if (ok2) PB.sent = raw; });
-  });
-}
+   فلا يستطيع أحد من خلالها تعديل النتائج أو تصفيرها. يحدّثها الخادم بعد كل جولة. */
+var PUB = "/rooms/P19a51be64932926b4686d0e93f71e573.json", PB = { d: null, raw: "", err: false, busy: false, at: 0, timer: 0 };
 function pubGet() {
   clearTimeout(PB.timer);
   if (linked() || !/^(board|ranks)$/.test(V.scr)) return;
@@ -2173,18 +2170,10 @@ function syncRefresh() {
 }
 
 /* ----- الربط ----- */
-function showCode(c) { return N(c.replace(/(\d{4})(?=\d)/g, "$1 ")); }
 function resetSync(code) { Y.gen++; clearTimeout(Y.timer); Y.busy = false; Y.err = ""; Y.at = 0; Y.full = false; Y.tail = []; S.sync = code ? { code: code, ep: "", q: [], ids: {} } : null; }
 /* يبدأ سجلًا جديدًا كاملًا. يُكتب السجل أولًا ثم المؤشر إليه، فلا يرى جهاز آخر سجلًا ناقصًا */
-function writeEpoch(code, base, cb) {
-  var ep = "e" + Date.now(), p = "/rooms/" + code;
-  base.id = uid("b_"); base.t = Date.now() + 1;
-  http("PUT", p + "/ev/" + ep + ".json", { "-0base": wrapEv(base) }, function(ok, st) {
-    if (!ok) { cb(false, st); return; }
-    http("PUT", p + "/epoch.json", ep, function(ok2, st2) { cb(ok2, st2); });
-  });
-}
-function netFail(st) { toast(st === 401 || st === 403 ? "رفضت قاعدة البيانات الطلب. تأكد من نشر القواعد في Firebase." : "تعذّر الاتصال. تأكد من الإنترنت ثم حاول مرة أخرى."); }
+function writeEpoch(code, base, cb) { api("epoch", { tok: token(), b: base }, function(o) { if (o.e === "auth") sesDead(); cb(!!o.ok, o); }); }
+function netFail(o) { toast(apiMsg(o)); }
 /* يربط الجهاز بغرفة المدرسة بعد دخول صحيح. إذا كانت فيه نتائج لم تُربط من قبل يسأل عن إضافتها */
 function linkRoom(code, ask, done) {
   if (linked() && S.sync.code === code) { done(); syncSoon(50); return; }
@@ -2210,16 +2199,10 @@ function replaceData(T, msg, after) {
     resetSync(code); local(); syncNow();
   });
 }
-function syncView() {
-  return '<div class="box edge" style="text-align:center"><h2>' + (linked() ? "هذا الجهاز مربوط" : "هذا الجهاز غير مربوط") + "</h2>" + syncLine() + "<p>أي جهاز يدخل فيه المعلم أو الطالب برمزه يرتبط تلقائيًا.</p>" +
-    '<div class="row" style="justify-content:center;margin-top:.8rem">' + (linked() ? btn("syncnow", "تحديث الآن", { i: "redo", c: "main" }) + btn("codeview", V.sc2 ? "إخفاء رمز المدرسة" : "عرض رمز المدرسة", { i: "eye" }) + btn("unlink", "فصل هذا الجهاز", { i: "exit", c: "red" }) : "") + "</div>" +
-    (linked() && V.sc2 ? '<p style="font-size:3rem;font-weight:bold;color:#ffcf5c">' + showCode(S.sync.code) + "</p><p class=\"note\">يلزم فقط لاستعادة رمز المشرف إذا ضاع. لا تعطه أحدًا.</p>" : "") + "</div>" +
-    '<div class="kpis">' + kpi(N(S.rounds), "جولات كل الأجهزة") + kpi(N(S.players.filter(function(p) { return p.matches > 0; }).length), "لاعبون لهم نتائج") + kpi(N(totals().ans), "إجابات مسجلة") + "</div>" +
-    '<div class="box"><p class="note">للتأكد من التطابق: افتح هذه الشاشة على جهازين، ويجب أن تتساوى الأرقام الثلاثة.</p><p class="note">المشترك: اللاعبون والنتائج والمراكز والإحصائيات والرموز. الخاص بكل جهاز: الإعدادات والبطولة الجارية والأسئلة المحذوفة.</p></div>';
-}
-/* ===== الدخول: طالب ومعلم ومشرف، ورموز من 8 أرقام =====
-   الرموز لا تُكتب في ملف الموقع. كل رمز يُحوّل إلى بصمة، والبصمة عنوان في قاعدة البيانات لا يمكن سرده أو تخمينه.
-   جدول الرموز المقروء للمشرف محفوظ في «خزنة» لا يُعرف عنوانها إلا بعد دخول المشرف. */
+/* ===== الدخول =====
+   المشرف والمعلم: يختار اسمه فيصله رمز مؤقت على بريده. الطالب: فصله واسمه ورمزه.
+   التحقق كله في الخادم. لا توجد في هذا الملف إيميلات ولا رموز، ولا يكتب في قاعدة البيانات إلا الخادم. */
+var API_URL = "https://script.google.com/macros/s/AKfycbwWsk7EpyaA6MSVl5n31D1Wk1F9fwDdWmm20egb2gi09bqPH7-sQnE0aTXwgss1N3ls0A/exec";
 var CODE_LEN = 8;
 function sha256(s) {
   var K = sha256.k, H = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19], i, j, t, w = [], b = [], n, a, x, y;
@@ -2245,13 +2228,6 @@ function sha256(s) {
   }
   return H.map(function(v) { return ("0000000" + (v >>> 0).toString(16)).slice(-8); }).join("");
 }
-/* تكرار البصمة يبطئ التخمين. الناتج: عنوان من 65 حرفًا */
-function keyOf(kind, code) {
-  var h = kind + "|" + code, i;
-  for (i = 0; i < 400; i++) h = sha256(h);
-  return "L" + h;
-}
-function sKey(cls, name, code) { return keyOf("s|" + cls + "|" + trim(name).replace(/\s+/g, " "), code); }
 function rnd(n) {
   var s = "", a = null, i;
   try { a = new window.Uint32Array(n); window.crypto.getRandomValues(a); } catch (e) { a = null; }
@@ -2263,243 +2239,302 @@ function newCode8(used) {
   do c = rnd(CODE_LEN); while (/^(\d)\1+$/.test(c) || c === "12345678" || (used && used[c]));
   return c;
 }
-function nodePath(k) { return "/rooms/" + k + ".json"; }
-function getNode(k, cb) {
-  http("GET", nodePath(k), undefined, function(ok, d) {
-    var o = null;
-    if (ok && typeof d === "string") { try { o = JSON.parse(d); } catch (e) {} }
-    cb(ok, o && typeof o === "object" ? o : null, ok ? 0 : d);
-  }, true);
+
+/* ----- الاتصال بالخادم ----- */
+var NET = { ip: "", at: 0 };
+function api(a, q, cb) {
+  var x, done = false, k, b = { a: a };
+  for (k in q) b[k] = q[k];
+  function end(o) { if (done) return; done = true; cb(o); }
+  try {
+    x = new XMLHttpRequest();
+    x.open("POST", API_URL, true);
+    x.timeout = 45000;
+    /* نوع نصي بسيط حتى لا يرسل المتصفح طلب إذن مسبقًا لا يجيب عنه خادم Google */
+    x.setRequestHeader("Content-Type", "text/plain;charset=utf-8");
+    x.onload = function() {
+      var o = null;
+      try { o = JSON.parse(x.responseText); } catch (e) {}
+      end(o && typeof o === "object" ? o : { ok: 0, e: "net" });
+    };
+    x.onerror = x.ontimeout = x.onabort = function() { end({ ok: 0, e: "net" }); };
+    x.send(JSON.stringify(b));
+  } catch (e) { setTimeout(function() { end({ ok: 0, e: "net" }); }, 0); }
 }
-function putNode(k, o, cb) { http("PUT", nodePath(k), o === null ? null : JSON.stringify(o), function(ok, st) { cb(ok, st); }, true); }
-/* تنفيذ قائمة كتابات: 6 في الوقت نفسه، مع عدّاد */
-function putAll(list, step, cb) {
-  var i = 0, done = 0, fail = 0, run = 0;
-  function next() {
-    if (done + fail === list.length) { if (cb) { var f = cb; cb = null; f(fail); } return; }
-    while (run < 6 && i < list.length) one(list[i++]);
-  }
-  function one(x) {
-    run++;
-    /* البصمة تُحسب عند دورها، فلا تتجمد الشاشة مع مئات الرموز */
-    putNode(typeof x[0] === "function" ? x[0]() : x[0], x[1], function(ok) { run--; if (ok) done++; else fail++; if (step) step(done, list.length); next(); });
-  }
-  if (!list.length) cb(0); else next();
+var API_MSG = {
+  net: "لا يوجد اتصال بالإنترنت. حاول مرة أخرى.", srv: "الخادم لا يستجيب الآن. حاول بعد قليل.", busy: "الخادم مشغول. حاول بعد لحظات.", many: "محاولات كثيرة. انتظر ثم حاول مرة أخرى.", quota: "انتهى عدد الرسائل المسموح به اليوم. حاول غدًا.",
+  nomail: "لم يُضف بريد لهذا الاسم بعد.", old: "انتهت صلاحية الرمز. اطلب رمزًا جديدًا.", auth: "انتهت جلستك. ادخل مرة أخرى.", role: "هذا الإجراء للمشرف فقط.", dup: "رمز مكرر أو غير صحيح. لم يتغير شيء.", mail: "البريد غير مكتوب بشكل صحيح.", last: "يجب أن يبقى مشرف واحد له بريد.", noroom: "لا توجد مدرسة بهذا الرمز.", done: "المدرسة مربوطة من قبل."
+};
+function apiMsg(o) { return API_MSG[o && o.e] || "حدث خطأ. حاول مرة أخرى."; }
+/* عنوان الشبكة لا يراه الخادم مباشرة، فيسأل عنه الجهاز خدمة عامة ثم يرسله مع الدخول */
+function getIp(cb) {
+  if (NET.ip && Date.now() - NET.at < 600000) { cb(); return; }
+  var x, done = false;
+  function end() { if (!done) { done = true; cb(); } }
+  try {
+    x = new XMLHttpRequest();
+    x.open("GET", "https://api.ipify.org?format=json", true);
+    x.timeout = 4000;
+    x.onload = function() { try { NET.ip = String(JSON.parse(x.responseText).ip || "").slice(0, 45); NET.at = Date.now(); } catch (e) {} end(); };
+    x.onerror = x.ontimeout = end;
+    x.send();
+  } catch (e) { end(); }
+}
+function devName() {
+  var u = navigator.userAgent, o = /iPhone/.test(u) ? "آيفون" : /iPad/.test(u) || /Macintosh/.test(u) && navigator.maxTouchPoints > 1 ? "آيباد" : /Android/.test(u) ? /Mobile/.test(u) ? "جوال أندرويد" : "لوح أو سبورة أندرويد" : /Windows/.test(u) ? "كمبيوتر ويندوز" : /Macintosh/.test(u) ? "ماك" : /CrOS/.test(u) ? "كروم بوك" : /Linux/.test(u) ? "لينكس" : "جهاز";
+  var b = /Edg/.test(u) ? "إيدج" : /SamsungBrowser/.test(u) ? "متصفح سامسونج" : /Firefox|FxiOS/.test(u) ? "فايرفوكس" : /Chrome|CriOS/.test(u) ? "كروم" : /Safari/.test(u) ? "سفاري" : "";
+  return o + (b ? " · " + b : "");
 }
 
-/* ----- شاشة الأرقام ----- */
-var A = { kind: "", buf: "", first: "", msg: "", shake: false, bad: 0, until: 0, busy: false, st: null, cls: "", who: null };
-var A_TXT = {
-  t: "رمز المعلم", a: "رمز المشرف", s: "رمزك الخاص", old: "أدخل رمز المشرف القديم", na1: "اختر رمزًا جديدًا للمشرف", na2: "أعد كتابة رمز المشرف", nt1: "اختر رمزًا للمعلم", nt2: "أعد كتابة رمز المعلم", rec: "أدخل رمز الاستعادة"
-};
-function aLen() { return A.kind === "old" ? 4 : A.kind === "rec" ? 16 : CODE_LEN; }
-function openAuth(kind) { A.kind = kind; A.buf = ""; A.show = false; A.msg = ""; A.shake = false; A.busy = false; A.gen = (A.gen || 0) + 1; go("pin"); }
+/* ----- الجلسة -----
+   جهاز خاص: تُحفظ الجلسة 30 يومًا. جهاز مشترك (السبورة): تبقى في الصفحة المفتوحة فقط وتنتهي بالخروج. */
+function ses() { return V.ses || S.ses || null; }
+function token() { return S.me ? S.me.tok : ses() ? ses().tok : ""; }
+var A = { kind: "", buf: "", msg: "", shake: false, bad: 0, until: 0, busy: false, cls: "", who: null, r: "a", p: null, ch: "", to: "", own: false, at: 0, gen: 0 };
+function aLen() { return A.kind === "otp" ? 6 : CODE_LEN; }
+function openAuth(kind) { A.kind = kind; A.buf = ""; A.show = false; A.msg = ""; A.shake = false; A.busy = false; A.gen++; go("pin"); }
+function loadStaff() {
+  api("staff", {}, function(o) {
+    V.serr = !o.ok;
+    if (o.ok) { S.staff = o.s.map(function(p) { return { id: String(p.id), n: String(p.n), a: p.a, t: p.t, m: p.m }; }); save(); }
+    if (V.scr === "staff") refresh();
+  });
+}
+function staffView() {
+  var L = (S.staff || []).filter(function(p) { return p[A.r]; }), s = S.ses, h = '<h2 style="text-align:center">' + (A.r === "a" ? "وضع المشرف" : "وضع المعلم") + ': اختر اسمك</h2><p class="note" style="text-align:center">يصلك رمز على بريدك الخاص، ولا يستطيع أحد الدخول باسمك من دونه.</p>';
+  if (!API_URL.indexOf("__")) return h + '<div class="box alert">لم يُربط الخادم بعد.</div>';
+  if (!L.length) return h + (V.serr ? '<div class="box alert">' + API_MSG.net + '<div class="row" style="margin-top:.8rem">' + btn("staffre", "إعادة المحاولة", { i: "redo", c: "main" }) + "</div></div>" : empty('<div class="spin"></div>جارٍ جلب الأسماء…'));
+  return h + '<div class="tiles duo">' + L.map(function(p) {
+    var inn = s && s.id === p.id && (s.r === A.r || s.r === "a");
+    return btn("spick", esc(p.n) + "<small>" + (inn ? "جهازك موثوق، ادخل مباشرة" : p.m ? "يصله الرمز على بريده" : "لم يُضف بريده بعد") + "</small>", { a: p.id, i: inn ? "ok" : A.r === "a" ? "shield" : "teach", c: "tile big" + (inn ? " main" : ""), off: !p.m });
+  }).join("") + "</div>";
+}
+function pickStaff(id) {
+  var p = (S.staff || []).filter(function(x) { return x.id === id; })[0], s = S.ses;
+  if (!p) return;
+  A.p = p;
+  if (s && s.id === id && (s.r === A.r || s.r === "a")) {
+    busyDlg("جارٍ الدخول…");
+    getIp(function() {
+      api("me", { tok: s.tok, ip: NET.ip }, function(o) {
+        closeDlg();
+        if (o.e === "auth") { S.ses = null; save(); sendOtp(); return; }
+        /* دون إنترنت: الجهاز الخاص الموثوق يكمل، ويُتحقق منه عند رجوع الاتصال */
+        if (!o.ok && o.e !== "net") { toast(apiMsg(o)); return; }
+        enter(A.r, o.ok ? o.room : linked() ? S.sync.code : "", !o.ok);
+      });
+    });
+    return;
+  }
+  sendOtp();
+}
+function sendOtp() {
+  busyDlg("جارٍ إرسال الرمز إلى بريد " + esc(A.p.n) + "…");
+  api("start", { id: A.p.id, r: A.r, d: devName() }, function(o) {
+    closeDlg();
+    if (!o.ok && o.e === "wait" && A.ch && A.sid === A.p.id + A.r) { openAuth("otp"); A.msg = "أُرسل لك رمز قبل قليل. استعمله، أو انتظر " + N(o.w) + " ثانية."; go("pin"); return; }
+    if (!o.ok) { toast(o.e === "wait" ? "أُرسل رمز قبل قليل. انتظر " + N(o.w) + " ثانية ثم حاول." : apiMsg(o)); return; }
+    A.ch = o.ch; A.to = o.to; A.sid = A.p.id + A.r; A.at = Date.now(); A.own = false;
+    openAuth("otp");
+  });
+}
+function resendTxt() { var s = Math.ceil((A.at + 60000 - Date.now()) / 1000); return s > 0 ? "إعادة الإرسال بعد " + N(s) + " ث" : "إعادة إرسال الرمز"; }
+setInterval(function() { var e = byId("rsnd"); if (e) { e.innerHTML = resendTxt(); e.parentNode.disabled = Date.now() < A.at + 60000; e.parentNode.classList[Date.now() < A.at + 60000 ? "add" : "remove"]("off"); } }, 1000);
 function pinView() {
-  var n = aLen(), i, d = "", k = "", c = "";
-  for (i = 0; i < n; i++) d += A.show ? "<b>" + (i < A.buf.length ? N(A.buf.charAt(i)) : "–") + "</b>" : '<i class="' + (i < A.buf.length ? "on" : "") + '"></i>';
+  var n = aLen(), i, d = "", k = "", c = "", ot = A.kind === "otp";
+  for (i = 0; i < n; i++) d += A.show || ot ? "<b>" + (i < A.buf.length ? N(A.buf.charAt(i)) : "–") + "</b>" : '<i class="' + (i < A.buf.length ? "on" : "") + '"></i>';
   for (i = 1; i <= 9; i++) k += btn("pk", String(i), { a: i });
   k += btn("pk", "", { a: "del", i: "back", c: "red", t: "مسح" }) + btn("pk", "0", { a: 0 }) + btn("pk", "", { a: "clr", i: "no", t: "مسح الكل" });
-  if (A.kind === "s" && A.who) c = '<p class="whois">' + ic("cap") + " <b>" + esc(A.who.name) + "</b> · فصل " + N(esc(A.who.cls)) + "</p>";
-  return '<div class="pinbox"><h2>' + A_TXT[A.kind] + '</h2><p class="note">' + N(n) + " " + (n === 8 || n === 4 ? "أرقام" : "رقمًا") + "</p>" + c + '<div class="dots' + (n > 8 ? " many" : "") + (A.shake ? " shake" : "") + (A.show ? " show" : "") + '">' + d + '</div><div class="row pe">' + btn("pshow", A.show ? "إخفاء الرمز" : "إظهار الرمز", { i: A.show ? "eyeoff" : "eye" }) + '</div><p id="pinmsg">' + (A.busy ? '<span class="dot mid"></span>جارٍ التحقق…' : A.msg) + '</p><div class="pinpad' + (A.busy ? " off" : "") + '">' + k + "</div>" +
-    (A.kind === "a" ? '<div class="row" style="justify-content:center;margin-top:1rem">' + (S.auth.a ? "" : btn("setup", "إعداد الموقع لأول مرة", { i: "gear" })) + btn("aforgot", "نسيت الرمز", { i: "lock" }) + "</div>" : "") +
-    (A.kind === "s" ? '<p class="note" style="margin-top:1rem">نسيت رمزك؟ اطلبه من معلمك أو المشرف.</p>' : A.kind === "old" ? '<p class="note" style="margin-top:1rem">هو الرمز المكوّن من ' + N(4) + " أرقام الذي كان يفتح وضع المشرف. إذا لم تغيّره فهو " + N(2009) + ".</p>" : A.kind === "rec" ? '<p class="note" style="margin-top:1rem">رمز الاستعادة ظهر لك عند الإعداد، وتجده في شاشة «رموز الدخول».</p>' : "") + "</div>";
+  if (!ot && A.who) c = '<p class="whois">' + ic("cap") + " <b>" + esc(A.who.name) + "</b> · فصل " + N(esc(A.who.cls)) + "</p>";
+  if (ot) c = '<p class="whois">' + ic(A.r === "a" ? "shield" : "teach") + " <b>" + esc(A.p.n) + '</b></p><p class="note">أُرسل الرمز إلى <bdi dir="ltr">' + esc(A.to) + "</bdi>، وهو صالح " + N(5) + " دقائق. إذا لم تجده فابحث في الرسائل غير المرغوبة.</p>";
+  return '<div class="pinbox"><h2>' + (ot ? "اكتب الرمز الذي وصلك" : "رمزك الخاص") + "</h2>" + (ot ? "" : '<p class="note">' + N(8) + " أرقام</p>") + c + '<div class="dots' + (A.shake ? " shake" : "") + (A.show || ot ? " show" : "") + '">' + d + "</div>" +
+    (ot ? '<div class="row pe">' + btn("ownt", A.own ? "جهازي الخاص: ابقَ داخلًا " + N(30) + " يومًا" : "جهاز مشترك أو سبورة: لا تحفظ الدخول", { i: A.own ? "ok" : "lock", c: A.own ? "main" : "" }) + "</div>" : '<div class="row pe">' + btn("pshow", A.show ? "إخفاء الرمز" : "إظهار الرمز", { i: A.show ? "eyeoff" : "eye" }) + "</div>") +
+    '<p id="pinmsg">' + (A.busy ? '<span class="dot mid"></span>جارٍ التحقق…' : A.msg) + '</p><div class="pinpad' + (A.busy ? " off" : "") + '">' + k + "</div>" +
+    (ot ? '<div class="row" style="justify-content:center;margin-top:.8rem"><button type="button" class="b off" data-act="resend" disabled><span id="rsnd">' + resendTxt() + "</span></button></div>" : '<p class="note" style="margin-top:1rem">نسيت رمزك؟ اطلبه من معلمك أو المشرف.</p>') + "</div>";
 }
 function aFail(m, wrong) {
   A.busy = false; A.buf = ""; A.msg = m; A.shake = !!wrong;
-  if (wrong && ++A.bad >= 5) { A.bad = 0; A.until = Date.now() + 30000; A.msg = "محاولات كثيرة. انتظر " + N(30) + " ثانية."; }
+  if (wrong && A.kind === "s" && ++A.bad >= 5) { A.bad = 0; A.until = Date.now() + 30000; A.msg = "محاولات كثيرة. انتظر " + N(30) + " ثانية."; }
   if (V.scr === "pin") go("pin");
 }
 function pinKey(a) {
   if (A.busy) return;
   A.msg = ""; A.shake = false;
-  var now = Date.now(), v;
-  if (now < A.until) { A.msg = "محاولات كثيرة. انتظر " + N(Math.ceil((A.until - now) / 1000)) + " ثانية."; go("pin"); return; }
+  var now = Date.now(), v, gen;
+  if (A.kind === "s" && now < A.until) { A.msg = "محاولات كثيرة. انتظر " + N(Math.ceil((A.until - now) / 1000)) + " ثانية."; go("pin"); return; }
   if (a === "del") A.buf = A.buf.slice(0, -1);
   else if (a === "clr") A.buf = "";
   else if (/^\d$/.test(a) && A.buf.length < aLen()) A.buf += a;
   if (A.buf.length < aLen()) { go("pin"); return; }
-  v = A.buf;
-  if (A.kind === "old") {
-    if (v === (S.pin || "2009")) { A.st = {}; openAuth("na1"); } else aFail("الرمز القديم غير صحيح.", true);
-  } else if (A.kind === "na1" || A.kind === "nt1") {
-    if (/^(\d)\1+$/.test(v) || v === "12345678" || v === "87654321") { aFail("هذا الرمز سهل التخمين. اختر غيره."); return; }
-    if (A.kind === "nt1" && v === A.st.a) { aFail("اختر رمزًا مختلفًا عن رمز المشرف."); return; }
-    A.first = v; openAuth(A.kind === "na1" ? "na2" : "nt2");
-  } else if (A.kind === "na2" || A.kind === "nt2") {
-    if (v !== A.first) { var b = A.kind === "na2" ? "na1" : "nt1"; openAuth(b); A.msg = "الرمزان غير متطابقين. ابدأ من جديد."; A.shake = true; go("pin"); return; }
-    if (A.kind === "na2") { A.st.a = v; if (A.st.t) runSetup(); else openAuth("nt1"); } else { A.st.t = v; runSetup(); }
-  } else tryLogin(v);
-}
-function tryLogin(v) {
-  var gen = A.gen, kind = A.kind;
+  v = A.buf; gen = A.gen;
   A.busy = true; go("pin");
-  setTimeout(function() {
-    if (gen !== A.gen) return;
-    var k = kind === "s" ? sKey(A.who.cls, A.who.name, v) : keyOf(kind, v);
-    getNode(k, function(ok, o) {
-      if (gen !== A.gen || V.scr !== "pin") return;
-      var here = kind !== "s" && kind !== "rec" && S.auth[kind] === k;
-      if (ok && !o && !(here && S.auth.local)) { if (here) { delete S.auth[kind]; save(); } aFail("الرمز غير صحيح.", true); return; }
-      if (!ok && !here) { aFail("لا يوجد اتصال بالإنترنت. أول دخول على كل جهاز يحتاج إلى الإنترنت."); return; }
-      A.bad = 0; A.busy = false; A.buf = "";
-      if (kind === "s") studentIn(k, o);
-      else if (kind === "t") { S.auth.t = k; save(); enter("player", o, null); }
-      else if (kind === "a") { S.auth.a = k; save(); enter("admin", o, v); }
-      else recoverAdmin(o, k);
+  getIp(function() {
+    var ot = A.kind === "otp", q = ot ? { ch: A.ch, c: v, own: A.own ? 1 : 0 } : { n: A.who.name, k: A.who.cls, c: v };
+    q.ip = NET.ip; q.d = devName();
+    api(ot ? "verify" : "slogin", q, function(o) {
+      if (gen !== A.gen || V.scr !== "pin") { if (o.ok) api("out", { tok: o.tok }, function() {}); return; }
+      if (!o.ok) {
+        if (o.e === "code") aFail(ot ? "الرمز غير صحيح. بقي لك " + countWord(o.w, "محاولة واحدة", "محاولتان", "محاولات", "محاولة") + "." : "الرمز غير صحيح.", true);
+        else { if (o.e === "old") A.at = 0; aFail(apiMsg(o)); }
+        return;
+      }
+      A.busy = false; A.buf = ""; A.bad = 0; A.ch = "";
+      if (ot) {
+        var s = { tok: String(o.tok), id: String(o.id), n: String(o.n), r: o.r === "a" ? "a" : "t" };
+        S.me = null;
+        if (A.own) { S.ses = s; V.ses = null; } else V.ses = s;
+        save(); enter(s.r, o.room, false);
+      } else studentIn(o);
     });
-  }, 30);
+  });
 }
-function enter(role, o, code) {
+function enter(r, room, off) {
   function fin() {
-    PB.sent = "";
-    V.role = role; V.vk = o && o.v || ""; V.vault = null; V.ac = code;
-    S.me = null; save();
-    go("hub");
-    if (role === "admin" && V.vk) loadVault();
+    PB.sent = ""; V.role = r === "a" ? "admin" : "player"; V.vault = null;
+    S.me = null; save(); go("hub");
+    toast(off ? "دخلت دون إنترنت. تُرسل النتائج عند رجوعه." : "أهلًا " + esc(firstName(ses().n)) + "!");
+    if (r === "a" && !off) loadVault();
   }
-  if (o && /^\d{16}$/.test(o.r)) linkRoom(o.r, true, fin); else fin();
+  if (/^\d{16}$/.test(room || "")) { linkRoom(room, r === "a", fin); return; }
+  if (r !== "a") { V.ses = null; if (S.ses) { S.ses = null; save(); } go("welcome"); dialog("لم يكتمل ربط المدرسة بعد. يدخل المشرف أولًا مرة واحدة ليكمل الربط.", "", null, { no: "حسنًا" }); return; }
+  V.role = "admin"; go("mig");
 }
-function studentIn(k, o) {
-  if (!o || !/^\d{16}$/.test(o.r) || !o.p) { aFail("الرمز غير صحيح.", true); return; }
-  linkRoom(o.r, false, function() {
-    S.me = { id: String(o.p), name: String(o.n), cls: String(o.c), k: k };
-    save(); V.role = "student"; go("hub");
+function studentIn(o) {
+  if (!/^\d{16}$/.test(o.room || "")) { aFail("لم يكتمل ربط المدرسة بعد. أخبر معلمك."); return; }
+  linkRoom(o.room, false, function() {
+    S.me = { id: String(o.p), name: String(o.n), cls: String(o.k), tok: String(o.tok) };
+    S.ses = null; V.ses = null; save(); V.role = "student"; go("hub");
     toast("أهلًا " + esc(firstName(S.me.name)) + "!");
   });
 }
-/* إذا غيّر المشرف رمز الطالب يخرج جهازه تلقائيًا */
+/* يُتحقق من الجلسة عند الفتح وكل خمس دقائق، فالجهاز الذي حذفه المشرف يخرج وحده */
 function checkMe() {
-  var m = S.me;
-  if (!m) return;
-  getNode(m.k, function(ok, o) {
-    if (!ok || S.me !== m) return;
-    if (!o) { studentOut(); toast("تغيّر رمزك أو أُوقف. ادخل بالرمز الجديد."); return; }
-    if (o.n !== m.name || o.p !== m.id) { m.name = String(o.n); m.id = String(o.p); save(); }
+  var t = token();
+  if (!t || document.hidden) return;
+  getIp(function() {
+    api("me", { tok: t, ip: NET.ip }, function(o) {
+      if (token() !== t) return;
+      if (o.e === "auth") { sesDead(); return; }
+      if (o.ok && S.me && (o.n !== S.me.name || o.k !== S.me.cls)) { S.me.name = String(o.n); S.me.cls = String(o.k); save(); if (V.scr === "hub") refresh(); }
+    });
   });
+}
+setInterval(checkMe, 300000);
+/* لا يُقطع سؤال جارٍ: الخروج بعد انتهاء الجولة */
+function sesDead() {
+  if (G) { V.dead = true; return; }
+  V.dead = false;
+  if (S.me) { studentOut(); toast("خرجت من هذا الجهاز لأن المشرف أوقفه أو تغيّر رمزك. ادخل مرة أخرى."); return; }
+  V.ses = null; S.ses = null; save();
+  if (V.role) { closeDlg(); go("welcome"); toast(API_MSG.auth); }
 }
 function studentOut() {
   stopGame();
-  var set = S.set;
+  var set = S.set, st = S.staff;
+  if (S.me) api("out", { tok: S.me.tok }, function() {});
   resetSync(null);
-  S = freshState(); S.set = set; save();
+  S = freshState(); S.set = set; S.staff = st; save();
   go("welcome");
 }
-
-/* ----- الإعداد لأول مرة ----- */
+/* خروج المعلم أو المشرف: تُرسل النتائج المعلقة أولًا، لأن إرسالها يحتاج إلى الجلسة */
+function staffOut() {
+  var t = token(), n = 0;
+  function bye() { V.ses = null; S.ses = null; save(); api("out", { tok: t }, function() {}); closeDlg(); go("welcome"); }
+  if (!linked() || !S.sync.q.length) { bye(); return; }
+  busyDlg("جارٍ إرسال آخر النتائج…");
+  syncNow();
+  (function wait() {
+    if (!S.sync || !S.sync.q.length) { bye(); return; }
+    if (++n < 40) { setTimeout(wait, 300); return; }
+    dialog("لم تُرسل " + countWord(S.sync.q.length, "نتيجة واحدة", "نتيجتان", "نتائج", "نتيجة") + " بسبب الاتصال. هي محفوظة في هذا الجهاز، وتُرسل عند أول دخول لمعلم أو مشرف منه.", "خروج", bye, { no: "البقاء" });
+  })();
+}
 function busyDlg(t) { dialog('<div class="spin"></div><p id="bmsg">' + t + "</p>", "", null, { no: null }); }
-function setupFail(st) { closeDlg(); if (st === 401 || st === 403) netFail(st); else dialog("تعذّر الاتصال بالإنترنت. يمكنك حفظ رمز المشرف ورمز المعلم على هذا الجهاز وحده الآن، وتبقى رموز الطلاب والنتائج المشتركة متوقفة حتى تعيد الإعداد مع الإنترنت.", "حفظ على هذا الجهاز", function() {
-  S.auth = { a: keyOf("a", A.st.a), t: keyOf("t", A.st.t), local: true }; save(); V.role = "admin"; V.vk = ""; go("hub"); toast("حُفظ الرمزان على هذا الجهاز.");
-}, { c: "main", no: "إلغاء" }); }
-function runSetup() {
-  var st = A.st, ka, kt, kr;
-  busyDlg("جارٍ التحقق من الرموز…");
+
+/* ----- أول دخول للمشرف: نقل النتائج والرموز من النظام القديم ----- */
+function migView() {
+  return '<div class="box edge"><h2>خطوة أخيرة لمرة واحدة</h2><p>اختر من أين تبدأ المدرسة. بعد هذه الخطوة تعمل كل الأجهزة تلقائيًا.</p>' + (linked() ? '<p>هذا الجهاز ما زال مربوطًا بالنتائج القديمة. إذا نسيت رمز المشرف القديم فانقل النتائج وحدها:</p><div class="row">' + btn("miglink", "نقل النتائج من هذا الجهاز", { i: "link" }) + "</div>" : "") + '</div><div class="two">' +
+    '<div class="box"><h3>' + ic("ok") + " كنت أدخل برمز مشرف من " + N(8) + ' أرقام</h3><p class="note">ينقل كل النتائج ورموز الطلاب كما هي.</p><input type="text" id="mg8" inputmode="numeric" autocomplete="off" dir="ltr" maxlength="8" placeholder="00000000"><div class="row" style="margin-top:.8rem">' + btn("mig8", "نقل كل شيء", { i: "next", c: "main" }) + "</div></div>" +
+    '<div class="box"><h3>' + ic("link") + " عندي رمز المدرسة من " + N(16) + ' رقمًا</h3><p class="note">ينقل النتائج، وتُنشأ رموز جديدة للطلاب.</p><input type="text" id="mg16" inputmode="numeric" autocomplete="off" dir="ltr" maxlength="24" placeholder="0000 0000 0000 0000"><div class="row" style="margin-top:.8rem">' + btn("mig16", "نقل النتائج", { i: "next" }) + "</div></div></div>" +
+    '<div class="box"><h3>لا يوجد عندي أي رمز قديم</h3><p class="note">تبدأ المدرسة من جديد بقائمة الطلاب، ' + (S.rounds ? "ومعها النتائج الموجودة في هذا الجهاز" : "دون نتائج سابقة") + '.</p><div class="row" style="margin-top:.6rem">' + btn("mignew", "بداية جديدة", { i: "plus", c: "red" }) + "</div></div>";
+}
+function digits(id) { var ar = "٠١٢٣٤٥٦٧٨٩"; return byId(id).value.replace(/[٠-٩]/g, function(x) { return ar.indexOf(x); }).replace(/\D/g, ""); }
+function oldKey(kind, code) { var h = kind + "|" + code, i; for (i = 0; i < 400; i++) h = sha256(h); return "L" + h; }
+function getOld(k, cb) {
+  http("GET", "/rooms/" + k + ".json", undefined, function(ok, d) { var o = null; if (ok && typeof d === "string") { try { o = JSON.parse(d); } catch (e) {} } cb(ok, o); }, true);
+}
+function mig8() {
+  var c = digits("mg8");
+  if (c.length !== 8) { toast("اكتب " + N(8) + " أرقام."); return; }
+  busyDlg("جارٍ قراءة الرموز القديمة…");
   setTimeout(function() {
-    ka = keyOf("a", st.a); kt = keyOf("t", st.t);
-    getNode(ka, function(ok, o, e) {
-      if (!ok) { setupFail(e); return; }
-      if (o) { closeDlg(); openAuth("na1"); A.msg = "اختر رمز مشرف آخر."; go("pin"); return; }
-      getNode(kt, function(ok2, o2, e2) {
-        if (!ok2) { setupFail(e2); return; }
-        if (o2) { closeDlg(); openAuth("nt1"); A.msg = "اختر رمز معلم آخر."; go("pin"); return; }
-        if (linked()) http("GET", roomPath("/setup"), undefined, function(ok3, d, x) { if (!ok3) setupFail(x); else if (d) { closeDlg(); openAuth("a"); A.msg = "الموقع مُعدّ من قبل من جهاز آخر. ادخل برمز المشرف."; go("pin"); } else build(S.sync.code); });
-        else {
-          var code = rnd(16);
-          setHtml("bmsg", "جارٍ رفع اللاعبين والنتائج…");
-          writeEpoch(code, baseEv(S), function(ok4, s4) { if (!ok4) { setupFail(s4); return; } resetSync(code); save(); build(code); });
-        }
-      });
-    });
-  }, 60);
-  function build(room) {
-    var vk = "V" + sha256(rnd(40) + room), rec = rnd(16), used = {}, codes = {}, list, i = 0, L = S.players.filter(function(p) { return p.classCode !== GUEST; });
-    kr = keyOf("rec", rec);
-    var vault = { a: st.a, t: st.t, rec: rec, s: codes };
-    list = [[ka, { r: room, v: vk }], [kt, { r: room }], [kr, { r: room, v: vk }]];
-    /* البصمات تُحسب على دفعات حتى لا تتجمد الشاشة */
-    (function hash() {
-      for (var n = 0; n < 6 && i < L.length; n++, i++) {
-        var c = newCode8(used); used[c] = 1; codes[L[i].id] = c;
-        list.push([sKey(L[i].classCode, L[i].name, c), { r: room, p: L[i].id, n: L[i].name, c: L[i].classCode }]);
-      }
-      setHtml("bmsg", "جارٍ إنشاء رموز الطلاب: " + N(i + "/" + L.length));
-      if (i < L.length) { setTimeout(hash, 5); return; }
-      putNode(vk, vault, function(ok) {
-        if (!ok) { setupFail(0); return; }
-        putAll(list, function(d, t) { setHtml("bmsg", "جارٍ حفظ الرموز: " + N(d + "/" + t)); }, function(fail) {
-          if (fail) { closeDlg(); dialog("لم تُحفظ بعض الرموز بسبب الاتصال. أعد المحاولة، ولن يتكرر شيء.", "إعادة المحاولة", function() { busyDlg("جارٍ إعادة المحاولة…"); again(); }, { c: "main", no: "لاحقًا" }); return; }
-          finish();
+    getOld(oldKey("a", c), function(ok, o) {
+      if (!ok || !o || !o.v || !o.r) { closeDlg(); toast(ok ? "الرمز القديم غير صحيح." : API_MSG.net); return; }
+      getOld(o.v, function(ok2, v) {
+        if (!ok2 || !v) { closeDlg(); toast(ok2 ? "تعذّرت قراءة الرموز القديمة." : API_MSG.net); return; }
+        /* أسماء الطلاب الحالية تُقرأ من النتائج المشتركة لا من هذا الجهاز */
+        linkRoom(o.r, false, function() {
+          busyDlg("جارٍ نقل النتائج…");
+          var n = 0;
+          (function wait() {
+            if (!Y.full && ++n < 100) { setTimeout(wait, 200); return; }
+            if (!Y.full) { resetSync(null); closeDlg(); toast(API_MSG.net); return; }
+            claim({ room: o.r, codes: S.players.filter(function(p) { return p.classCode !== GUEST && v.s && v.s[p.id]; }).map(function(p) { return { p: p.id, c: v.s[p.id], n: p.name, k: p.classCode }; }) });
+          })();
         });
       });
-      function again() { putAll(list, null, function(f) { if (f) setupFail(0); else finish(); }); }
-    })();
-    function finish() {
-      http("PUT", "/rooms/" + room + "/setup.json", 1, function() {
-        S.auth = { a: ka, t: kt }; S.pin = ""; S.rec = ""; save();
-        V.role = "admin"; V.vk = vk; V.vault = vault; V.ac = st.a; A.st = null; closeDlg(); go("codes"); syncSoon(50);
-        dialog("<h2>تم الإعداد</h2><p>رمز الاستعادة:</p><p style=\"font-size:2.8rem;color:#ffcf5c\">" + showCode(rec) + "</p><p>اكتبه في ورقة. ينفعك إذا نسيت رمز المشرف.</p>", "", null, { no: "كتبته" });
-      });
-    }
-  }
+    });
+  }, 40);
 }
-function recoverAdmin(o) {
-  if (!o || !o.v) { aFail("رمز الاستعادة غير صحيح.", true); return; }
-  linkRoom(o.r, true, function() {
-    getNode(o.v, function(ok, v) {
-      if (!ok || !v) { toast("تعذّر فتح الرموز. تأكد من الإنترنت."); return; }
-      V.role = "admin"; V.vk = o.v; V.vault = v; V.ac = v.a; S.me = null; S.auth.a = keyOf("a", v.a); save(); go("codes");
-      toast("دخلت برمز الاستعادة. رمز المشرف ظاهر هنا ويمكنك تغييره.");
+function claim(q) {
+  q.tok = token();
+  busyDlg("جارٍ ربط المدرسة…");
+  api("claim", q, function(o) {
+    closeDlg();
+    if (!o.ok) { if (o.e === "auth") sesDead(); else toast(apiMsg(o)); return; }
+    linkRoom(o.room, false, function() {
+      go("codes"); loadVault(function() {
+        dialog("<h3>" + ic("ok") + " تم ربط المدرسة</h3><p>" + (noCode().length ? "بقي إنشاء رموز للطلاب: اضغط «رموز عشوائية للطلاب»." : "انتقلت النتائج ورموز الطلاب كما هي.") + "</p>", "", null, { no: "تم" });
+      });
     });
   });
 }
 
-/* ----- خزنة الرموز ----- */
+/* ----- رموز الطلاب ----- */
 function loadVault(cb) {
-  if (!V.vk) { if (cb) cb(false); return; }
-  getNode(V.vk, function(ok, v) {
-    if (ok && v) { v.s = v.s || {}; V.vault = v; }
-    V.verr = !ok;
+  api("vget", { tok: token() }, function(o) {
+    if (o.ok) V.vault = { s: o.s || {} };
+    else if (o.e === "auth") { sesDead(); if (cb) cb(false); return; }
+    V.verr = !o.ok;
     if (V.scr === "codes") refresh();
-    if (cb) cb(ok && !!v);
+    if (cb) cb(!!o.ok);
   });
 }
-/* يقرأ أحدث نسخة قبل كل تعديل، حتى لا يمسح مشرف تعديل مشرف آخر.
-   الترتيب: الرموز الجديدة، ثم الجدول، ثم إيقاف القديمة. فلو انقطع الإنترنت لا يبقى طالب بلا رمز يعمل */
+/* يقرأ أحدث نسخة، ثم يرسل الفرق دفعة واحدة. الخادم يحفظ الكل أو لا شيء */
 function editVault(fn, msg, done) {
-  if (!V.vk) { toast("إدارة الرموز تحتاج إلى الإعداد مع الإنترنت."); return; }
-  if (!linked()) { toast("هذا الجهاز مفصول عن المدرسة. اخرج ثم ادخل برمز المشرف مرة أخرى."); return; }
   busyDlg("جارٍ الحفظ…");
   function bad(t) { closeDlg(); toast(t); }
   loadVault(function(ok) {
-    if (!ok) { bad("تعذّر الاتصال. لم يتغير شيء."); return; }
-    var v = JSON.parse(JSON.stringify(V.vault)), puts = [], dels = [];
-    if (fn(v, puts, dels) === false) { closeDlg(); return; }
-    putAll(puts, function(d, t) { if (t > 6) setHtml("bmsg", "جارٍ حفظ الرموز: " + N(d + "/" + t)); }, function(f) {
-      if (f) { bad("تعذّر الحفظ بسبب الاتصال. الرموز القديمة باقية كما هي، فحاول مرة أخرى."); return; }
-      putNode(V.vk, v, function(ok2) {
-        if (!ok2) { bad("تعذّر الحفظ بسبب الاتصال. الرموز القديمة باقية كما هي، فحاول مرة أخرى."); return; }
-        V.vault = v;
-        putAll(dels, function(d, t) { if (t > 6) setHtml("bmsg", "جارٍ إيقاف الرموز القديمة: " + N(d + "/" + t)); }, function(f2) {
-          closeDlg();
-          if (V.scr === "codes" || V.scr === "players") refresh();
-          toast(f2 ? "حُفظ، لكن بعض الرموز القديمة لم تتوقف بسبب الاتصال. اضغط «فحص وإصلاح الرموز»." : msg);
-          if (done) done(v);
-        });
-      });
+    if (!ok) { if (DLG && DLG.lock) bad("تعذّر الاتصال. لم يتغير شيء."); return; }
+    var v = JSON.parse(JSON.stringify(V.vault)), ch = { set: [], del: [] };
+    if (fn(v, ch) === false) { closeDlg(); return; }
+    api("vput", { tok: token(), set: ch.set, del: ch.del }, function(o) {
+      if (!o.ok) { if (o.e === "auth") sesDead(); else bad(o.e === "net" ? "تعذّر الحفظ بسبب الاتصال. حاول مرة أخرى." : apiMsg(o)); return; }
+      V.vault = v; closeDlg();
+      if (V.scr === "codes" || V.scr === "players") refresh();
+      toast(msg);
+      if (done) done(v);
     });
   });
 }
-function roomNow() { return linked() ? S.sync.code : ""; }
-function sNode(p) { return { r: roomNow(), p: p.id, n: p.name, c: p.classCode }; }
+function putCode(v, ch, p, c) { v.s[p.id] = c; ch.set.push({ p: p.id, c: c, n: p.name, k: p.classCode }); }
 function usedCodes(v) { var u = {}, k; for (k in v.s) u[v.s[k]] = 1; return u; }
-function nodeKey(c, n, code) { return function() { return sKey(c, n, code); }; }
 /* code فارغ: رمز عشوائي لا يملكه طالب آخر */
 function setStudent(p, code) {
-  editVault(function(v, puts, dels) {
-    var old = v.s[p.id], u = usedCodes(v), c = code || newCode8(u);
-    if (c !== old && u[c]) { toast("هذا الرمز مستعمل لطالب آخر."); return false; }
-    v.s[p.id] = c;
-    puts.push([nodeKey(p.classCode, p.name, c), sNode(p)]);
-    if (old && old !== c) dels.push([nodeKey(p.classCode, p.name, old), null]);
+  editVault(function(v, ch) {
+    var u = usedCodes(v), c = code || newCode8(u);
+    if (c !== v.s[p.id] && u[c]) { toast("هذا الرمز مستعمل لطالب آخر."); return false; }
+    putCode(v, ch, p, c);
   }, "حُفظ رمز " + esc(shortName(p.name)) + ".", function(v) {
     (V.eye = V.eye || {})[p.id] = 1;
     if (V.scr === "codes") refresh();
@@ -2508,84 +2543,39 @@ function setStudent(p, code) {
 }
 /* رموز عشوائية لمجموعة. كل طالب برمز مختلف */
 function randomCodes(list, what) {
-  editVault(function(v, puts, dels) {
+  editVault(function(v, ch) {
     var u = usedCodes(v);
-    list.forEach(function(p) {
-      var old = v.s[p.id], c = newCode8(u);
-      u[c] = 1; v.s[p.id] = c;
-      puts.push([nodeKey(p.classCode, p.name, c), sNode(p)]);
-      if (old) dels.push([nodeKey(p.classCode, p.name, old), null]);
-    });
+    list.forEach(function(p) { var c = newCode8(u); u[c] = 1; putCode(v, ch, p, c); });
   }, "تم إنشاء الرموز.", function() {
     dialog("<h3>" + ic("ok") + " تم إنشاء " + countWord(list.length, "رمز واحد", "رمزين", "رموز", "رمزًا") + "</h3><p>" + what + "</p><p>نزّل ملف Excel لتوزيع الرموز على الطلاب.</p>", "تنزيل Excel", function() { ACT.xlsx(); }, { c: "main", i: "save", no: "لاحقًا" });
   });
 }
-/* يتأكد أن رمز كل طالب في الجدول يفتح حسابه فعلًا، ويصلح ما لا يعمل */
-function checkCodes() {
-  if (!V.vk || !linked()) { editVault(); return; }
-  busyDlg("جارٍ فحص الرموز…");
-  loadVault(function(ok) {
-    if (!ok) { closeDlg(); toast("تعذّر الاتصال. حاول مرة أخرى."); return; }
-    var v = V.vault, L = S.players.filter(function(p) { return p.classCode !== GUEST && v.s[p.id]; }), i = 0, run = 0, fix = [], err = 0, over = false;
-    function next() {
-      if (over) return;
-      if (i >= L.length && !run) {
-        over = true;
-        if (err) { closeDlg(); toast("انقطع الاتصال أثناء الفحص. حاول مرة أخرى."); return; }
-        putAll(fix, null, function(f) {
-          closeDlg(); refresh();
-          var no = noCode().length;
-          dialog("<h3>" + (f ? "لم يكتمل الإصلاح" : ic("ok") + " انتهى الفحص") + "</h3><p>" + (f ? "انقطع الاتصال. أعد المحاولة." : "الرموز السليمة: " + N(L.length - fix.length) + "<br>رموز كانت لا تعمل وأُصلحت: " + N(fix.length) + (no ? "<br>طلاب بلا رمز: " + N(no) : "")) + "</p>", "", null, { no: "تم" });
-        });
-        return;
-      }
-      while (run < 6 && i < L.length) one(L[i++]);
-    }
-    function one(p) {
-      run++;
-      var k = sKey(p.classCode, p.name, v.s[p.id]);
-      getNode(k, function(ok2, o) {
-        run--;
-        if (!ok2) err++;
-        else if (!o || o.r !== roomNow() || o.p !== p.id) fix.push([k, sNode(p)]);
-        setHtml("bmsg", "جارٍ فحص الرموز: " + N((i - run) + "/" + L.length));
-        next();
-      });
-    }
-    next();
-  });
-}
 function noCode() { return S.players.filter(function(p) { return p.classCode !== GUEST && !(V.vault && V.vault.s[p.id]); }); }
 function fillCodes(list, msg, done) {
-  editVault(function(v, puts) {
+  editVault(function(v, ch) {
     var u = usedCodes(v);
-    list.forEach(function(p) { if (v.s[p.id]) return; var c = newCode8(u); u[c] = 1; v.s[p.id] = c; puts.push([nodeKey(p.classCode, p.name, c), sNode(p)]); });
+    list.forEach(function(p) { if (v.s[p.id]) return; var c = newCode8(u); u[c] = 1; putCode(v, ch, p, c); });
   }, msg, done);
 }
-/* عند تعديل اسم الطالب أو فصله تتبعه بصمة رمزه، والرمز نفسه لا يتغير */
-function moveCode(p, on, oc) {
+/* عند تعديل اسم الطالب أو فصله لا يتغير رمزه */
+function moveCode(p) {
   if (!V.vault || !V.vault.s[p.id]) return;
-  editVault(function(v, puts, dels) {
-    var c = v.s[p.id];
-    if (!c) return false;
-    puts.push([sKey(p.classCode, p.name, c), sNode(p)]); dels.push([sKey(oc, on, c), null]);
-  }, "حُفظ التعديل، ورمز الطالب كما هو.");
+  editVault(function(v, ch) { if (!v.s[p.id]) return false; putCode(v, ch, p, v.s[p.id]); }, "حُفظ التعديل، ورمز الطالب كما هو.");
 }
 function dropCode(p) {
   if (!V.vault || !V.vault.s[p.id]) return;
-  editVault(function(v, puts, dels) { var c = v.s[p.id]; if (!c) return false; delete v.s[p.id]; dels.push([sKey(p.classCode, p.name, c), null]); }, "حُذف اللاعب ورمزه.");
+  editVault(function(v, ch) { if (!v.s[p.id]) return false; delete v.s[p.id]; ch.del.push(p.id); }, "حُذف اللاعب ورمزه.");
 }
-function setMaster(k, code) {
-  editVault(function(v, puts, dels) {
-    var old = v[k];
-    if (old === code) return;
-    if (code === v[k === "a" ? "t" : "a"]) { toast("اختر رمزًا مختلفًا عن الرمز الآخر."); return false; }
-    v[k] = code;
-    puts.push([keyOf(k, code), k === "a" ? { r: roomNow(), v: V.vk } : { r: roomNow() }]);
-    dels.push([keyOf(k, old), null]);
-    S.auth[k] = keyOf(k, code); if (k === "a") V.ac = code;
-    save();
-  }, k === "a" ? "تغيّر رمز المشرف على كل الأجهزة." : "تغيّر رمز المعلم على كل الأجهزة.");
+/* يطابق أسماء الطلاب وفصولهم في الخادم مع القائمة الحالية، ويحذف رموز من لم يعد موجودًا */
+function checkCodes() {
+  editVault(function(v, ch) {
+    var on = {}, k;
+    S.players.forEach(function(p) { on[p.id] = 1; if (p.classCode !== GUEST && v.s[p.id]) putCode(v, ch, p, v.s[p.id]); });
+    for (k in v.s) if (!on[k]) { delete v.s[k]; ch.del.push(k); }
+  }, "انتهى الفحص.", function(v) {
+    var no = noCode().length;
+    dialog("<h3>" + ic("ok") + " كل الرموز مطابقة للقائمة</h3><p>طلاب لهم رمز: " + N(Object.keys(v.s).length) + (no ? "<br>طلاب بلا رمز: " + N(no) : "") + "</p>", "", null, { no: "تم" });
+  });
 }
 function fmt8(c) { return N(c.slice(0, 4) + " " + c.slice(4)); }
 function askNewCode(title, cb) {
@@ -2598,15 +2588,11 @@ function askNewCode(title, cb) {
   byId("nc8").focus();
 }
 function codesView() {
-  if (!V.vk) return '<div class="box edge"><h2>الرموز تحتاج إلى إعداد مع الإنترنت</h2><p>هذا الجهاز معدّ دون إنترنت. اتصل بالإنترنت ثم أعد الإعداد لإنشاء رموز الطلاب وربط الأجهزة.</p><div class="row" style="margin-top:1rem">' + btn("resetup", "إعداد الآن", { i: "gear", c: "main" }) + "</div></div>";
   var v = V.vault;
   if (!v) return V.verr ? '<div class="box alert">تعذّر جلب الرموز. تأكد من الإنترنت.<div class="row" style="margin-top:.8rem">' + btn("reloadv", "إعادة المحاولة", { i: "redo", c: "main" }) + "</div></div>" : empty('<div class="spin"></div>جارٍ جلب الرموز…');
-  var c = V.pc && V.pc !== GUEST ? V.pc : CLASSES_201_207[0], L = S.players.filter(function(p) { return p.classCode === c; }), no = noCode().length, sh = V.shw;
-  var ey = V.eye = V.eye || {};
+  var c = V.pc && V.pc !== GUEST ? V.pc : CLASSES_201_207[0], L = S.players.filter(function(p) { return p.classCode === c; }), no = noCode().length, sh = V.shw, ey = V.eye = V.eye || {};
   function eye(id) { var on = sh || ey[id]; return btn("eye1", "", { a: id, i: on ? "eyeoff" : "eye", c: "only", t: on ? "إخفاء الرمز" : "إظهار الرمز" }); }
-  function m(k, t, i) { return '<div class="box mcode"><h3>' + ic(i) + " " + t + '</h3><div class="big8">' + (sh || ey["#" + k] ? fmt8(v[k]) : "•••• ••••") + "</div>" + eye("#" + k) + btn("mcode", "تغيير", { a: k, i: "edit" }) + "</div>"; }
-  return '<div class="two">' + m("a", "رمز المشرف", "shield") + m("t", "رمز المعلم (واحد لكل المعلمين)", "teach") + "</div>" +
-    '<div class="row" style="margin:1rem -.5rem">' + btn("shw", sh ? "إخفاء كل الرموز" : "إظهار كل الرموز", { i: sh ? "eyeoff" : "eye", c: "main" }) + btn("randall", "رموز عشوائية للطلاب" + (no ? " (" + N(no) + " بلا رمز)" : ""), { i: "dice", c: "go" }) + btn("xlsx", "تنزيل Excel", { i: "save", c: "go" }) + (typeof window.print === "function" ? btn("printc", "طباعة رموز الفصل", { i: "bank" }) : "") + btn("copyc", "نسخ رموز الفصل", { i: "bank" }) + btn("chkc", "فحص وإصلاح الرموز", { i: "ok" }) + btn("showrec", "رمز الاستعادة", { i: "lock" }) + "</div>" +
+  return '<div class="row" style="margin:0 -.5rem 1rem">' + btn("shw", sh ? "إخفاء كل الرموز" : "إظهار كل الرموز", { i: sh ? "eyeoff" : "eye", c: "main" }) + btn("randall", "رموز عشوائية للطلاب" + (no ? " (" + N(no) + " بلا رمز)" : ""), { i: "dice", c: "go" }) + btn("xlsx", "تنزيل Excel", { i: "save", c: "go" }) + (typeof window.print === "function" ? btn("printc", "طباعة رموز الفصل", { i: "bank" }) : "") + btn("copyc", "نسخ رموز الفصل", { i: "bank" }) + btn("chkc", "فحص وإصلاح الرموز", { i: "ok" }) + "</div>" +
     classTabs("pcls", c).replace(/<button[^>]*data-a="زوار"[^>]*>.*?<\/button>/, "") + (L.length ? '<table class="tb">' + L.map(function(p) {
       var x = v.s[p.id];
       return "<tr><td><b>" + esc(p.name) + '</b></td><td class="c8">' + (x ? sh || ey[p.id] ? fmt8(x) : "•••• ••••" : "بلا رمز") + '</td><td class="cb"><div class="row nw">' + (x ? eye(p.id) : "") + btn("scode", "كتابة رمز", { a: p.id, i: "edit" }) + btn("srand", "رمز عشوائي", { a: p.id, i: "dice" }) + "</div></td></tr>";
@@ -2617,7 +2603,7 @@ function classCodesText(c) {
 }
 /* ----- اختيار الطالب ----- */
 function whoView() {
-  return '<div class="tiles duo">' + btn("wstud", "طالب<small>اختر فصلك واسمك ثم اكتب رمزك</small>", { i: "cap", c: "tile big main" }) + btn("wteach", "معلم<small>تحديات الفصل كاملة برمز المعلم</small>", { i: "teach", c: "tile big" }) + "</div>";
+  return '<div class="tiles duo">' + btn("wstud", "طالب<small>اختر فصلك واسمك ثم اكتب رمزك</small>", { i: "cap", c: "tile big main" }) + btn("wteach", "معلم<small>اختر اسمك ويصلك رمز على بريدك</small>", { i: "teach", c: "tile big" }) + "</div>" + '<p class="note" style="text-align:center">عند الدخول يُسجَّل نوع الجهاز وعنوان شبكته (IP) ويراهما المشرف فقط.</p>';
 }
 function sclsView() {
   return '<h2 style="text-align:center">اختر فصلك</h2><div class="tiles">' + CLASSES_201_207.concat(S.players.reduce(function(a, p) { if (p.classCode !== GUEST && CLASSES_201_207.indexOf(p.classCode) < 0 && a.indexOf(p.classCode) < 0) a.push(p.classCode); return a; }, [])).map(function(c) { return btn("scls2", '<span class="cnum2">' + esc(c) + "</span><small>" + countWord(S.players.filter(function(p) { return p.classCode === c; }).length, "طالب واحد", "طالبان", "طلاب", "طالبًا") + "</small>", { a: c, c: "tile" }); }).join("") + "</div>";
@@ -2625,6 +2611,65 @@ function sclsView() {
 function snameView() {
   var L = S.players.filter(function(p) { return p.classCode === A.cls; });
   return '<h2>اختر اسمك <small class="note">فصل ' + N(esc(A.cls)) + '</small></h2><div class="names">' + L.map(function(p) { return btn("sname", esc(p.name), { a: p.id }); }).join("") + '</div><div class="box" style="margin-top:1.4rem"><label class="lbl" for="oname">اسمي غير موجود في القائمة</label><div class="row"><input type="text" id="oname" maxlength="60" class="sp" style="width:auto;min-width:14rem" placeholder="اكتب اسمك كما سجّله المعلم">' + btn("sother", "متابعة", { i: "next" }) + "</div></div>";
+}
+
+/* ----- المشرفون والمعلمون ----- */
+function loadPeople(cb) {
+  api("sget", { tok: token() }, function(o) {
+    if (o.e === "auth") { sesDead(); return; }
+    V.ppl = o.ok ? o.s : V.ppl; V.perr = !o.ok;
+    if (V.scr === "people") refresh();
+    if (cb) cb();
+  });
+}
+function peopleView() {
+  if (!V.ppl) return V.perr ? '<div class="box alert">' + API_MSG.net + '<div class="row" style="margin-top:.8rem">' + btn("pplre", "إعادة المحاولة", { i: "redo", c: "main" }) + "</div></div>" : empty('<div class="spin"></div>جارٍ جلب الأسماء…');
+  return '<p>كل واحد يدخل باسمه برمز يصله على بريده. البريد لا يظهر إلا هنا.</p><div class="row" style="margin:0 -.5rem 1rem">' + btn("pplnew", "إضافة شخص", { i: "plus", c: "main" }) + "</div>" + '<table class="tb">' + V.ppl.map(function(p) {
+    return "<tr><td><b>" + esc(p.n) + "</b><br>" + (p.a ? '<span class="tag gr">مشرف</span> ' : "") + (p.t ? '<span class="tag gr">معلم</span>' : "") + '</td><td class="em"><bdi dir="ltr">' + (p.e ? esc(p.e) : "") + "</bdi>" + (p.e ? "" : '<b style="color:#ffcf5c">لم يُضف بريده بعد</b>') + '</td><td><div class="row nw">' + btn("ppled", "تعديل", { a: p.id, i: "edit" }) + btn("ppldel", "حذف", { a: p.id, i: "no", c: "red" }) + "</div></td></tr>";
+  }).join("") + "</table>";
+}
+function editPerson(p) {
+  p = p || { n: "", e: "", a: 0, t: 1 };
+  V.pa = p.a; V.pt2 = p.t;
+  dialog('<label for="pn">الاسم</label><input type="text" id="pn" maxlength="60" value="' + esc(p.n) + '"><label for="pe" style="margin-top:.8rem;display:block">البريد الذي يصله الرمز</label><input type="email" id="pe" dir="ltr" maxlength="120" autocomplete="off" value="' + esc(p.e) + '"><label class="ck"><input type="checkbox" id="pra"' + (p.a ? " checked" : "") + '> مشرف: كل الصلاحيات</label><label class="ck"><input type="checkbox" id="prt"' + (p.t ? " checked" : "") + "> معلم: التحديات والنتائج</label>", "حفظ", function() {
+    var q = { tok: token(), id: p.id || "", n: trim(byId("pn").value), e: trim(byId("pe").value), ra: byId("pra").checked ? 1 : 0, rt: byId("prt").checked ? 1 : 0 };
+    if (!q.n) { toast("اكتب الاسم."); return false; }
+    if (!q.ra && !q.rt) { toast("اختر صلاحية واحدة على الأقل."); return false; }
+    busyDlg("جارٍ الحفظ…");
+    api("sput", q, function(o) {
+      if (!o.ok) { if (o.e === "auth") { sesDead(); return; } editPerson({ id: p.id, n: q.n, e: q.e, a: q.ra, t: q.rt }); toast(apiMsg(o)); return; }
+      closeDlg(); toast("حُفظ " + esc(q.n) + "."); loadPeople(); loadStaff();
+      if (ses() && ses().id === p.id) checkMe();
+    });
+    return false;
+  }, { c: "main" });
+}
+
+/* ----- الأجهزة ----- */
+function loadDevs() {
+  api("devs", { tok: token() }, function(o) {
+    if (o.e === "auth") { sesDead(); return; }
+    if (o.ok) V.devs = o.d;
+    V.derr = !o.ok;
+    if (V.scr === "sync" && !DLG) refresh();
+  });
+}
+function whenTxt(t) {
+  var m = Math.max(0, Math.round((Date.now() - t) / 60000));
+  return m < 6 ? "نشط الآن" : m < 60 ? "قبل " + countWord(m, "دقيقة", "دقيقتين", "دقائق", "دقيقة") : m < 1440 ? "قبل " + countWord(Math.floor(m / 60), "ساعة", "ساعتين", "ساعات", "ساعة") : "قبل " + countWord(Math.floor(m / 1440), "يوم", "يومين", "أيام", "يومًا");
+}
+function devTable(L) {
+  return '<table class="tb devs"><tr><th>عنوان الشبكة IP</th><th>من</th><th>الجهاز</th><th>آخر ظهور</th><th></th></tr>' + L.map(function(d) {
+    return '<tr><td><b class="ip"><bdi dir="ltr">' + (d.ip ? esc(d.ip) : "غير معروف") + "</bdi></b></td><td><b>" + esc(d.n) + "</b><br><small>" + (d.r === "a" ? "مشرف" : d.r === "t" ? "معلم" : "طالب · " + N(esc(d.k))) + "</small></td><td>" + esc(d.d) + "<br><small>دخل " + dateStr(d.t0) + "</small></td><td>" + whenTxt(d.t1) + "</td><td>" + (d.me ? '<span class="tag gr">هذا الجهاز</span>' : btn("devdel", "حذف", { a: d.h, i: "no", c: "red" })) + "</td></tr>";
+  }).join("") + "</table>";
+}
+function syncView() {
+  var L = V.devs, f = V.df || "all", c = { all: 0, a: 0, t: 0, s: 0 }, h = '<div class="box edge">' + syncLine() + '<div class="row">' + btn("devre", "تحديث", { i: "redo", c: "main" }) + (L && L.length > 1 ? btn("devall", f === "s" ? "إخراج كل أجهزة الطلاب" : f === "t" ? "إخراج كل أجهزة المعلمين" : "إخراج كل الأجهزة الأخرى", { i: "exit", c: "red" }) : "") + "</div></div>";
+  if (!L) return h + (V.derr ? '<div class="box alert">' + API_MSG.net + "</div>" : empty('<div class="spin"></div>جارٍ جلب الأجهزة…'));
+  L.forEach(function(d) { c.all++; c[d.r]++; });
+  L = L.filter(function(d) { return f === "all" || d.r === f; }).sort(function(a, b) { return b.me - a.me || b.t1 - a.t1; });
+  return h + '<div class="tabs">' + [["all", "الكل"], ["a", "المشرفون"], ["t", "المعلمون"], ["s", "الطلاب"]].map(function(x) { return btn("devf", x[1] + " (" + N(c[x[0]]) + ")", { a: x[0], c: f === x[0] ? "sel" : "" }); }).join("") + "</div>" + (L.length ? devTable(L.slice(0, V.dn || 60)) + (L.length > (V.dn || 60) ? btn("devmore", "عرض المزيد", { c: "wide" }) : "") : empty("لا توجد أجهزة هنا.")) +
+    '<p class="note" style="margin-top:1rem">الحذف يُخرج الجهاز، ولا يرجع إلا بدخول جديد. الأجهزة على شبكة المدرسة نفسها يظهر لها العنوان نفسه، فاعتمد على الاسم ونوع الجهاز للتمييز بينها.</p>';
 }
 /* ===== تحدي الجرس: سؤال واحد للجميع، وأول من يضغط يجيب ===== */
 var BZ_ANS = 10000, BZ_MINUS = 50;
@@ -2932,14 +2977,14 @@ function modelName(id) {
   for (var i = 0; i < S.models.length; i++) if (S.models[i].id === id) return S.models[i].name;
   return "";
 }
-var PARENT = { hub: "welcome", board: "welcome", who: "welcome", scls: "who", sname: "scls", codes: "hub", wheel: "play", clsset: "play", prog: "hub", progs: "hub", play: "hub", mode: "play", names: "mode", model: "names", tour: "play", tourpick: "play", history: "hub", ranks: "hub", stats: "hub", result: "hub", review: "result", summary: "result", cert: "result",
+var PARENT = { hub: "welcome", staff: "welcome", people: "hub", mig: "hub", board: "welcome", who: "welcome", scls: "who", sname: "scls", codes: "hub", wheel: "play", clsset: "play", prog: "hub", progs: "hub", play: "hub", mode: "play", names: "mode", model: "names", tour: "play", tourpick: "play", history: "hub", ranks: "hub", stats: "hub", result: "hub", review: "result", summary: "result", cert: "result",
   players: "hub", pstats: "hub", settings: "hub", sync: "hub", bank: "hub", book: "hub", achv: "hub", data: "hub", rules: "play", pin: "welcome" };
-var ADMIN = { codes: 1, players: 1, pstats: 1, settings: 1, sync: 1, bank: 1, book: 1, achv: 1, data: 1 };
+var ADMIN = { codes: 1, people: 1, mig: 1, players: 1, pstats: 1, settings: 1, sync: 1, bank: 1, book: 1, achv: 1, data: 1 };
 /* ما يُفتح قبل الدخول، وما يُفتح للطالب */
-var OPEN = { welcome: 1, board: 1, who: 1, scls: 1, sname: 1, pin: 1 };
+var OPEN = { welcome: 1, staff: 1, board: 1, who: 1, scls: 1, sname: 1, pin: 1 };
 var STUD = { hub: 1, model: 1, history: 1, ranks: 1, stats: 1, prog: 1, rules: 1, result: 1, review: 1, summary: 1, cert: 1 };
-var TITLES = { board: "المراكز", who: "من سيلعب؟", scls: "دخول الطالب", sname: "دخول الطالب", codes: "رموز الدخول", wheel: "عجلة الأسماء", clsset: "فصل ضد فصل", prog: "تطور الطالب", progs: "تطور الطلاب", play: "اللعب", mode: "بدء تحدٍّ", names: "بدء تحدٍّ", model: "بدء تحدٍّ", tour: "البطولة", tourpick: "البطولة", history: "النتائج السابقة", ranks: "المراكز", stats: "الإحصائيات", result: "النتيجة النهائية", summary: "ملخص الطلاب", review: "مراجعة الأخطاء", cert: "شهادة الفائز",
-  players: "إدارة اللاعبين", pstats: "إحصائيات تفصيلية", settings: "إعدادات اللعب", bank: "بنك الأسئلة والنماذج", book: "الكتاب والمنهج", achv: "الإنجازات", data: "النسخ وتصفير النتائج", rules: "طريقة حساب النقاط", sync: "ربط الأجهزة", pin: "الدخول" };
+var TITLES = { staff: "الدخول", people: "المشرفون والمعلمون", mig: "ربط المدرسة", board: "المراكز", who: "من سيلعب؟", scls: "دخول الطالب", sname: "دخول الطالب", codes: "رموز الطلاب", wheel: "عجلة الأسماء", clsset: "فصل ضد فصل", prog: "تطور الطالب", progs: "تطور الطلاب", play: "اللعب", mode: "بدء تحدٍّ", names: "بدء تحدٍّ", model: "بدء تحدٍّ", tour: "البطولة", tourpick: "البطولة", history: "النتائج السابقة", ranks: "المراكز", stats: "الإحصائيات", result: "النتيجة النهائية", summary: "ملخص الطلاب", review: "مراجعة الأخطاء", cert: "شهادة الفائز",
+  players: "إدارة اللاعبين", pstats: "إحصائيات تفصيلية", settings: "إعدادات اللعب", bank: "بنك الأسئلة والنماذج", book: "الكتاب والمنهج", achv: "الإنجازات", data: "النسخ وتصفير النتائج", rules: "طريقة حساب النقاط", sync: "الأجهزة", pin: "الدخول" };
 
 function ranksView() {
   var c = V.rc || "ALL", tb = '<div class="seg">' + btn("rtab", "مراكز الطلاب", { a: "s", i: "users", c: V.rt === "c" ? "" : "sel" }) + btn("rtab", "مراكز الفصول", { a: "c", i: "bank", c: V.rt === "c" ? "sel" : "" }) + "</div>";
@@ -2956,12 +3001,17 @@ function go(name, keep) {
   clearConf();
   if (G) stopGame();
   if (ADMIN[name] && V.role !== "admin") name = "hub";
+  if (V.dead) { sesDead(); return; }
   if (!OPEN[name] && !V.role) name = "welcome";
+  if (V.role === "admin" && !linked() && !OPEN[name]) name = "mig";
   if (V.role === "student" && !STUD[name] && !OPEN[name]) name = "hub";
-  if (OPEN[name]) { V.role = null; W = null; V.sc2 = V.shw = false; V.eye = {}; V.vault = null; V.vk = ""; }
+  if (OPEN[name]) { V.role = null; W = null; V.shw = false; V.eye = {}; V.vault = V.ppl = V.devs = null; }
   if (name === "welcome") A.gen = (A.gen || 0) + 1;
   if (linked() && name !== V.scr && /^(history|ranks|board|stats|pstats|sync|prog|progs)$/.test(name) && Date.now() - Y.at > 1500) syncSoon(50);
   V.scr = name;
+  if (!keep && name === "codes" && !V.vault) setTimeout(loadVault, 0);
+  if (!keep && name === "people") setTimeout(loadPeople, 0);
+  if (!keep && name === "sync") setTimeout(loadDevs, 0);
   if (!keep && /^(board|ranks)$/.test(name) && !linked()) { clearTimeout(PB.timer); PB.timer = setTimeout(pubGet, 20); }
   var old = keep && byId("page") ? byId("page").scrollTop : 0;
   var warn = saveOK ? "" : '<div class="warn">الحفظ غير متاح في هذا المتصفح: النتائج لن تبقى بعد إغلاق الصفحة.</div>';
@@ -2969,7 +3019,7 @@ function go(name, keep) {
   var title = name === "hub" ? (V.role === "admin" ? "وضع المشرف" : V.role === "student" ? "أهلًا " + esc(firstName(S.me.name)) : "وضع المعلم") : W && /^(names|model)$/.test(name) && (W.bz || W.cm) ? W.bz ? "الجرس" : "فصل ضد فصل" : V.role === "student" && name === "model" ? "جولة جديدة" : TITLES[name];
   byId("app").innerHTML = '<div class="top">' + (name === "hub" ? "" : btn("back", "رجوع", { i: "back" })) + "<h1>" + title + "</h1>" +
     btn("mute", "", { i: S.set.sound ? "sound" : "mute", c: "only", t: "كتم الصوت" }) + (canFull() ? btn("full", "", { i: "full", c: "only", t: "ملء الشاشة" }) : "") +
-    btn("home", V.role ? "خروج" : "الرئيسية", { i: V.role ? "exit" : "swap" }) + '</div>' + warn + '<div class="page" id="page"><div class="wrap' + (/^(hub|play|mode|who|scls|pin)$/.test(name) ? " mid" : "") + '">' + SCR[name]() + '</div></div>';
+    btn("home", V.role ? "خروج" : "الرئيسية", { i: V.role ? "exit" : "swap" }) + '</div>' + warn + '<div class="page" id="page"><div class="wrap' + (/^(hub|play|mode|who|scls|pin|staff)$/.test(name) ? " mid" : "") + '">' + SCR[name]() + '</div></div>';
   if (keep) byId("page").scrollTop = old;
 }
 function refresh() { go(V.scr, true); }
@@ -2996,7 +3046,7 @@ var SCR = {
     return '<div class="hello"><svg class="orb" viewBox="0 0 400 400" aria-hidden="true"><g fill="none" stroke="#ffcf5c"><circle cx="200" cy="200" r="190" stroke-width="1.5" stroke-dasharray="4 14"/><circle cx="200" cy="200" r="160" stroke-width="3" stroke-dasharray="120 50 10 50"/></g></svg><svg class="orb o2" viewBox="0 0 400 400" aria-hidden="true"><g fill="none" stroke="#6f8cff"><circle cx="200" cy="200" r="176" stroke-width="2" stroke-dasharray="60 30 4 30"/></g></svg>' +
       '<div class="tools">' + btn("mute", "", { i: S.set.sound ? "sound" : "mute", c: "only", t: "كتم الصوت" }) + (canFull() ? btn("full", "", { i: "full", c: "only", t: "ملء الشاشة" }) : "") + "</div>" +
       '<h1 class="gtxt">لعبة الرياضيات</h1><div class="sub">' + N(Bank.list.length) + " سؤال في " + N(26) + " درسًا للصف الثاني الثانوي</div>" +
-      '<div class="roles">' + btn("role", "اللعب<small>دخول الطالب أو المعلم</small>", { a: "player", i: "play", c: "role main" }) + btn("go", "المراكز<small>للجميع دون رمز</small>", { a: "board", i: "trophy", c: "role" }) + btn("role", "وضع المشرف<small>الرموز واللاعبون والإعدادات</small>", { a: "admin", i: "shield", c: "role" }) + '</div><div class="by">عمل الطالب: عبدالرحمن عبيد · الإصدار ' + N("8.2") + '</div></div>';
+      '<div class="roles">' + btn("role", "اللعب<small>دخول الطالب أو المعلم</small>", { a: "player", i: "play", c: "role main" }) + btn("go", "المراكز<small>للجميع دون رمز</small>", { a: "board", i: "trophy", c: "role" }) + btn("role", "وضع المشرف<small>الرموز واللاعبون والإعدادات</small>", { a: "admin", i: "shield", c: "role" }) + '</div><div class="by">عمل الطالب: عبدالرحمن عبيد · الإصدار ' + N(9) + '</div></div>';
   },
   hub: function() {
     var t = [["play", "play", "اللعب", "تحدٍّ أو بطولة", "main"], ["history", "history", "النتائج السابقة", "كل الجولات المكتملة"], ["ranks", "trophy", "المراكز", "لوحة الصدارة"], ["stats", "chart", "الإحصائيات", "الجولات والدقة والسرعة"]];
@@ -3007,7 +3057,7 @@ var SCR = {
       t.push(["prog", "chart", "تطوري", "مستواي في كل جولة ودرس"], ["rules", "star", "حساب النقاط", "الصحة ثم السرعة"]);
       t[3][1] = "bank";
     } else t.push(["progs", "chart", "تطور الطلاب", "رسم المستوى ودقة كل درس"]);
-    if (!big) t = t.concat([["codes", "lock", "رموز الدخول", "رموز الطلاب والمعلم والمشرف"], ["players", "users", "إدارة اللاعبين", "إضافة وتعديل وحذف"], ["pstats", "eye", "إحصائيات تفصيلية", "كل لاعب والأسئلة الأصعب"], ["settings", "gear", "إعدادات اللعب", "الوقت والعدد والصوت"], ["sync", "link", "ربط الأجهزة", "نتائج واحدة على كل جهاز"], ["bank", "bank", "بنك الأسئلة", "الأسئلة والنماذج"], ["book", "book", "الكتاب والمنهج", "الدروس وأسئلتها"], ["achv", "star", "الإنجازات", "ما حققه الفصل"], ["data", "save", "النسخ والتصفير", "نسخة احتياطية وتصفير"]]);
+    if (!big) t = t.concat([["codes", "lock", "رموز الطلاب", "عرض وتغيير وطباعة وExcel"], ["people", "shield", "المشرفون والمعلمون", "الأسماء والبريد والصلاحيات"], ["players", "users", "إدارة اللاعبين", "إضافة وتعديل وحذف"], ["pstats", "eye", "إحصائيات تفصيلية", "كل لاعب والأسئلة الأصعب"], ["settings", "gear", "إعدادات اللعب", "الوقت والعدد والصوت"], ["sync", "link", "الأجهزة", "من دخل، وعنوانه، وحذفه"], ["bank", "bank", "بنك الأسئلة", "الأسئلة والنماذج"], ["book", "book", "الكتاب والمنهج", "الدروس وأسئلتها"], ["achv", "star", "الإنجازات", "ما حققه الفصل"], ["data", "save", "النسخ والتصفير", "نسخة احتياطية وتصفير"]]);
     return '<div class="tiles">' + t.map(function(x) { return btn(x[0] === "splay" ? "splay" : "go", x[2] + "<small>" + x[3] + "</small>", { a: x[0], i: x[1], c: "tile" + (big ? " big" : "") + (x[4] ? " " + x[4] : "") }); }).join("") + "</div>";
   },
   play: function() {
@@ -3142,7 +3192,7 @@ var SCR = {
       '<div class="box"><h3>حجم القوائم والأزرار</h3><div class="row">' + [["s", "صغير"], ["m", "متوسط"], ["l", "كبير (للسبورة)"]].map(function(x) { return btn("uisize", x[1], { a: x[0], c: S.set.ui === x[0] ? "sel" : "" }); }).join("") + '</div><p class="note" style="margin-top:.7rem">يخص هذا الجهاز وحده. شاشة اللعب تبقى كبيرة حتى يصل إليها اللاعبون.</p></div>' +
       '<div class="box"><h3>التأثيرات</h3><div class="row">' + btn("lite", S.set.lite ? "التأثيرات مخفّفة. اضغط لتشغيلها كاملة" : "التأثيرات كاملة. اضغط لتخفيفها", { i: "bolt", c: S.set.lite ? "sel" : "" }) + '</div><p class="note" style="margin-top:.7rem">فعّل «تقليل التأثيرات» إذا لاحظت بطئًا في السبورة.</p></div>' +
       '<div class="box"><h3>الصوت</h3><div class="row">' + btn("mute", S.set.sound ? "الصوت يعمل. اضغط للكتم" : "الصوت مكتوم. اضغط للتشغيل", { i: S.set.sound ? "sound" : "mute" }) + btn("test", "تجربة الصوت", { i: "play", off: !S.set.sound }) + "</div></div>" +
-      '<div class="box"><h3>رموز الدخول</h3><p class="note">رموز المشرف والمعلم والطلاب لها شاشة مستقلة.</p><div class="row" style="margin-top:.6rem">' + btn("go", "رموز الدخول", { a: "codes", i: "lock", c: "main" }) + "</div></div>";
+      '<div class="box"><h3>رموز الدخول</h3><p class="note">رموز الطلاب، وأسماء المشرفين والمعلمين وبريدهم، لها شاشات مستقلة.</p><div class="row" style="margin-top:.6rem">' + btn("go", "رموز الدخول", { a: "codes", i: "lock", c: "main" }) + "</div></div>";
   },
   bank: function() {
     var f = V.bf = V.bf || { model: "ALL", unit: "ALL", lesson: "ALL", diff: "ALL", type: "ANY", search: "" };
@@ -3179,7 +3229,7 @@ var SCR = {
       }).join("") + "</div>";
     }).join("") + '</div><div class="row" style="margin-top:1rem">' + btn("endtour", t.champion ? "إنهاء وبدء بطولة جديدة" : "إلغاء البطولة", { i: "trash", c: "red" }) + "</div>";
   },
-  sync: function() { return syncView(); },
+  sync: function() { return syncView(); }, staff: staffView, people: peopleView, mig: migView,
   who: whoView, scls: sclsView, sname: snameView, codes: codesView, wheel: wheelView, clsset: clsSetView, prog: progView, progs: progsView,
   pin: function() { return pinView(); }
 };
@@ -3372,48 +3422,53 @@ function runMatch() {
   label = (md ? modelName(md) : "البنك الكامل") + (f.lesson !== "ALL" ? " — " + lessonName(f.lesson) : "");
   startGame({ players: W.cm ? W.cl.map(function(x) { return { id: "class:" + x.c, name: "فصل " + x.c, cls: x.c, reps: x.reps }; }) : W.players.slice(0, W.mode), pool: list, count: W.n, qTime: W.t, wpTime: W.wt, label: label, team: W.team, kd: W.cm ? "cls" : W.bz ? "bz" : "", tour: null });
 }
-function backupObj() { var o = JSON.parse(JSON.stringify(S)); o.pin = ""; o.rec = ""; o.sync = null; o.auth = {}; o.me = null; return o; }
+function backupObj() { var o = JSON.parse(JSON.stringify(S)); o.sync = null; o.me = null; o.ses = null; o.staff = []; return o; }
 function importText(t) {
   var d;
   try { d = JSON.parse(t); } catch (e) { toast("النص أو الملف ليس نسخة احتياطية صحيحة."); return; }
+  if (d && d.type === "math-events" && d.ev) {
+    var T0 = { players: [], matches: [], qs: {}, rounds: 0, hist: {}, les: {}, cw: {} }, seen = {};
+    Object.keys(d.ev).sort(pushCmp).forEach(function(k) { var e = readEv(d.ev[k] || {}); if (e && !seen[e.id]) { seen[e.id] = 1; try { applyEv(T0, e); } catch (x) {} } });
+    d = T0;
+  }
   if (!d || !(d.players instanceof Array || d.students instanceof Array)) { toast("هذا الملف لا يحتوي على بيانات اللاعبين."); return; }
   dialog("ستحل النسخة محل اللاعبين والنتائج الحالية" + (linked() ? " على كل الأجهزة المربوطة" : "") + ". هل تريد المتابعة؟", "استيراد", function() {
-    var pin = S.pin, rec = S.rec, au = S.auth, sy = S.sync, T = cleanState(d);
-    replaceData(T, "تمت استعادة البيانات.", function() { var keep = S.sync; S = T; S.pin = pin; S.rec = rec; S.auth = au; S.me = null; S.sync = sy ? keep : null; bodyCls(); });
+    var se = S.ses, st = S.staff, sy = S.sync, T = cleanState(d);
+    replaceData(T, "تمت استعادة البيانات.", function() { var keep = S.sync; S = T; S.ses = se; S.staff = st; S.me = null; S.sync = sy ? keep : null; bodyCls(); });
   });
 }
 var ACT = {
-  role: function(a) { if (a === "player") go("who"); else openAuth("a"); },
-  wstud: function() { go("scls"); }, wteach: function() { openAuth("t"); },
+  role: function(a) { if (a === "player") go("who"); else { A.r = "a"; go("staff"); loadStaff(); } },
+  wstud: function() { go("scls"); }, wteach: function() { A.r = "t"; go("staff"); loadStaff(); },
+  spick: function(a) { pickStaff(a); }, staffre: function() { V.serr = false; refresh(); loadStaff(); },
+  resend: function() { if (Date.now() >= A.at + 60000) sendOtp(); }, ownt: function() { A.own = !A.own; go("pin"); },
+  mig8: function() { mig8(); },
+  miglink: function() { claim({ room: S.sync.code, codes: [] }); },
+  mig16: function() { var c = digits("mg16"); if (c.length !== 16) { toast("رمز المدرسة " + N(16) + " رقمًا."); return; } claim({ room: c, codes: [] }); },
+  mignew: function() { dialog("بداية جديدة؟ النتائج والرموز القديمة في المدرسة السابقة لن تنتقل.", "بداية جديدة", function() { closeDlg(); claim({ b: baseEv(S), codes: [] }); return false; }); },
+  pplre: function() { V.perr = false; refresh(); loadPeople(); }, pplnew: function() { editPerson(); },
+  ppled: function(a) { editPerson(V.ppl.filter(function(p) { return p.id === a; })[0]); },
+  ppldel: function(a) {
+    var p = V.ppl.filter(function(x) { return x.id === a; })[0];
+    dialog("حذف " + esc(p.n) + "؟ يخرج من كل أجهزته ولا يستطيع الدخول.", "حذف", function() { busyDlg("جارٍ الحذف…"); api("sdel", { tok: token(), id: a }, function(o) { closeDlg(); if (o.e === "auth") sesDead(); else { toast(o.ok ? "حُذف " + esc(p.n) + "." : apiMsg(o)); loadPeople(); loadStaff(); } }); return false; });
+  },
+  devre: function() { loadDevs(); syncNow(); toast("جارٍ التحديث…"); }, devf: function(a) { V.df = a; refresh(); }, devmore: function() { V.dn = (V.dn || 60) + 60; refresh(); },
+  devdel: function(a) {
+    var d = V.devs.filter(function(x) { return x.h === a; })[0];
+    if (d) dialog("إخراج جهاز " + esc(d.n) + "؟<br>" + esc(d.d) + (d.ip ? ' · <bdi dir="ltr">' + esc(d.ip) + "</bdi>" : ""), "حذف الجهاز", function() { devKill({ h: a }); return false; });
+  },
+  devall: function() { var f = V.df || "all"; dialog((f === "s" ? "إخراج كل أجهزة الطلاب" : f === "t" ? "إخراج كل أجهزة المعلمين" : f === "a" ? "إخراج كل أجهزة المشرفين الأخرى" : "إخراج كل الأجهزة ما عدا هذا الجهاز") + "؟ يلزمهم الدخول من جديد. النتائج لا تتأثر.", "إخراج", function() { devKill({ all: f }); return false; }); },
   scls2: function(a) { A.cls = a; go("sname"); },
   sname: function(a) { var p = getPlayer(a); if (p) { A.who = { name: p.name, cls: p.classCode }; openAuth("s"); } },
   sother: function() { var n = trim(byId("oname").value); if (!n) { toast("اكتب اسمك أولًا."); return; } A.who = { name: n, cls: A.cls }; openAuth("s"); },
-  aforgot: function() { openAuth("rec"); },
-  setup: function() {
-    A.st = {};
-    if (linked()) { openAuth("old"); return; }
-    dialog('<h3>هذا الجهاز غير مربوط بنتائج المدرسة</h3><p>إذا كان جهاز آخر مربوطًا من قبل فابدأ الإعداد منه، أو اكتب رمز المدرسة المكوّن من ' + N(16) + ' رقمًا هنا. وإذا لم تربط أي جهاز من قبل فاترك الخانة فارغة.</p><input type="text" id="rcode" inputmode="numeric" autocomplete="off" dir="ltr" maxlength="24" placeholder="0000 0000 0000 0000">', "متابعة", function() {
-      var ar = "٠١٢٣٤٥٦٧٨٩", c = byId("rcode").value.replace(/[٠-٩]/g, function(x) { return ar.indexOf(x); }).replace(/\D/g, "");
-      if (!c) { closeDlg(); openAuth("old"); return false; }
-      if (c.length !== 16) { toast("الرمز يجب أن يكون " + N(16) + " رقمًا."); return false; }
-      http("GET", "/rooms/" + c + "/epoch.json", undefined, function(ok, d) {
-        if (!ok) { toast("تعذّر الاتصال بالإنترنت."); return; }
-        if (!d) { toast("لا توجد مدرسة بهذا الرمز."); return; }
-        closeDlg(); linkRoom(c, true, function() { openAuth("old"); });
-      });
-      return false;
-    }, { c: "main" });
-  },
-  resetup: function() { S.auth = {}; S.pin = S.pin || "2009"; save(); go("welcome"); ACT.setup(); },
   reloadv: function() { V.verr = false; refresh(); loadVault(); },
   shw: function() { V.shw = !V.shw; refresh(); },
-  mcode: function(a) { askNewCode(a === "a" ? "رمز المشرف الجديد" : "رمز المعلم الجديد", function(c) { setMaster(a, c); }); },
   scode: function(a) { var p = getPlayer(a); if (p) askNewCode("رمز " + esc(p.name), function(c) { setStudent(p, c); }); },
   srand: function(a) { var p = getPlayer(a); if (p) dialog("رمز عشوائي جديد لـ " + esc(p.name) + "؟" + (V.vault && V.vault.s[a] ? " رمزه القديم يتوقف فورًا." : ""), "رمز جديد", function() { closeDlg(); setStudent(p, ""); return false; }, { c: "main" }); },
   eye1: function(a) {
     V.eye = V.eye || {};
     /* إخفاء طالب واحد والكل ظاهر: يبقى الباقون ظاهرين */
-    if (V.shw) { S.players.forEach(function(p) { V.eye[p.id] = 1; }); V.eye["#a"] = V.eye["#t"] = 1; V.shw = false; V.eye[a] = 0; } else V.eye[a] = V.eye[a] ? 0 : 1;
+    if (V.shw) { S.players.forEach(function(p) { V.eye[p.id] = 1; }); V.shw = false; V.eye[a] = 0; } else V.eye[a] = V.eye[a] ? 0 : 1;
     refresh();
   },
   pshow: function() { A.show = !A.show; go("pin"); },
@@ -3433,7 +3488,6 @@ var ACT = {
     closeDlg();
     try { saveBlob(studentsXlsx(), "رموز الطلاب.xlsx"); toast("نُزّل ملف رموز الطلاب."); } catch (e) { toast("تعذّر التنزيل من هذا المتصفح. استعمل الكمبيوتر."); }
   },
-  showrec: function() { dialog("<p>رمز الاستعادة إذا نسيت رمز المشرف:</p><p style=\"font-size:2.8rem;color:#ffcf5c\">" + showCode(V.vault.rec) + "</p>", "", null, { no: "إغلاق" }); },
   copyc: function() {
     var c = V.pc && V.pc !== GUEST ? V.pc : CLASSES_201_207[0];
     dialog("<label for=\"bkt\">رموز فصل " + N(esc(c)) + "</label><textarea id=\"bkt\" rows=\"9\" readonly></textarea>", "نسخ", function() { copyBox(); return false; }, { c: "main", no: "إغلاق" });
@@ -3495,12 +3549,18 @@ var ACT = {
   ptab: function() { V.ptab = !V.ptab; refresh(); },
   lesgo: function(a) { ACT.splay(); W.f.unit = "u" + a.charAt(0); W.f.lesson = a; refresh(); },
   home: function() {
-    if (V.role !== "student") { go("welcome"); return; }
+    if (!V.role) { go("welcome"); return; }
+    if (V.role !== "student") {
+      if (!S.ses) { staffOut(); return; }
+      dialog("هذا جهازك الموثوق. ماذا تريد؟", "تسجيل الخروج", function() { closeDlg(); staffOut(); return false; }, { no: "الصفحة الرئيسية وأبقى موثوقًا", noFn: function() { go("welcome"); } });
+      return;
+    }
     dialog("تسجيل الخروج من هذا الجهاز؟ نقاطك محفوظة، وتحتاج رمزك للدخول مرة أخرى." + (S.sync && S.sync.q.length ? " <b>تنبيه: فيه نتيجة لم تُرسل بعد بسبب الاتصال، وستضيع إذا خرجت الآن.</b>" : ""), "خروج", function() { closeDlg(); studentOut(); return false; }, { no: "البقاء" });
   },
   back: function() {
     var p = PARENT[V.scr] || "hub";
-    if (V.scr === "pin") p = A.kind === "s" ? "sname" : A.kind === "t" ? "who" : "welcome";
+    if (V.scr === "pin") p = A.kind === "s" ? "sname" : "staff";
+    if (V.scr === "staff" && A.r === "t") p = "who";
     if (V.scr === "prog" && V.role !== "student") p = "progs";
     if (V.scr === "model" && W) p = V.role === "student" ? "hub" : W.cm ? "clsset" : "names";
     if (V.scr === "names" && W && W.bz) p = "play";
@@ -3594,7 +3654,7 @@ var ACT = {
       if (S.tour) ["qf", "sf", "fin"].forEach(function(r) { S.tour[r].forEach(function(m) { [m.a, m.b, m.winner].forEach(function(x) { if (x && x.id === p.id) x.name = n; }); }); });
       save(); refresh(); toast("حُفظ التعديل.");
       p = getPlayer(a);
-      if (p && V.vault && V.vault.s[a] && (p.name !== on || p.classCode !== oc)) { closeDlg(); moveCode(p, on, oc); return false; }
+      if (p && V.vault && V.vault.s[a] && (p.name !== on || p.classCode !== oc)) { closeDlg(); moveCode(p); return false; }
     }, { c: "main" });
   },
   delp: function(a) {
@@ -3611,9 +3671,6 @@ var ACT = {
   lite: function() { S.set.lite = !S.set.lite; save(); bodyCls(); refresh(); },
   widen: function() { W.f.unit = W.f.lesson = W.f.diff = W.f.model = "ALL"; if (W.f.type !== "wp") W.f.type = "PLAY"; refresh(); },
   test: function() { Snd.unlock(); Snd.good(); if (Snd.dead) toast("الصوت غير متاح في هذا المتصفح."); },
-  codeview: function() { V.sc2 = !V.sc2; refresh(); },
-  syncnow: function() { Y.full = false; Y.at = 0; syncNow(); refresh(); },
-  unlink: function() { dialog("فصل هذا الجهاز؟ تبقى فيه نسخة من النتائج، ولن تصله التحديثات بعد الآن." + (S.sync.q.length ? " وفيه تغييرات لم تُرسل بعد ولن تصل إلى بقية الأجهزة." : ""), "فصل", function() { resetSync(null); V.sc2 = false; save(); refresh(); }); },
   pk: pinKey,
   togm: function(a) {
     if (S.offModels[a]) delete S.offModels[a];
@@ -3655,8 +3712,8 @@ var ACT = {
   },
   resetall: function() {
     dialog("إعادة كل شيء إلى الأصل" + (linked() ? " على كل الأجهزة المربوطة" : "") + "؟ ستُحذف النتائج والتعديلات على اللاعبين والإعدادات. لا يمكن التراجع.", "إعادة إلى الأصل", function() {
-      var pin = S.pin, rec = S.rec, au = S.auth, cu = S.custom, md = S.models, T = freshState();
-      replaceData(T, "عادت البيانات الأصلية.", function() { var sy = S.sync; S = T; S.pin = pin; S.rec = rec; S.auth = au; S.custom = cu; S.models = md; S.sync = sy; V.R = null; V.bf = null; bodyCls(); });
+      var se = S.ses, st = S.staff, cu = S.custom, md = S.models, T = freshState();
+      replaceData(T, "عادت البيانات الأصلية.", function() { var sy = S.sync; S = T; S.ses = se; S.staff = st; S.custom = cu; S.models = md; S.sync = sy; V.R = null; V.bf = null; bodyCls(); });
     });
   }
 };
@@ -3667,10 +3724,14 @@ function copyBox() {
 }
 /* تعديل اللاعبين يغيّر رموزهم أيضًا، فلا يُسمح به والخزنة غير مفتوحة */
 function noVault() {
-  if (!V.vk || V.vault) return false;
+  if (V.vault) return false;
   toast("تعديل اللاعبين يحتاج إلى الإنترنت حتى تتحدث رموزهم. حاول بعد لحظات.");
   loadVault();
   return true;
+}
+function devKill(q) {
+  q.tok = token(); busyDlg("جارٍ إخراج الجهاز…");
+  api("devdel", q, function(o) { closeDlg(); if (o.e === "auth") { sesDead(); return; } toast(o.ok ? q.all ? "خرج " + countWord(o.n, "جهاز واحد", "جهازان", "أجهزة", "جهازًا") + "." : "حُذف الجهاز." : apiMsg(o)); loadDevs(); });
 }
 function closeIf(f) { if (DLG && DLG.fn === f) closeDlg(); }
 function fixGuest(p) {
@@ -3820,12 +3881,6 @@ var _go = go;
 go = function(n, k) { _go(n, k); resize(); };
 
 loadState();
-/* الرمز القديم يُطلب مرة واحدة فقط عند الإعداد لأول مرة، ثم يتوقف */
-if (!S.pin && !S.auth.a) {
-  S.pin = "2009";
-  S.rec = String(100000 + Math.floor(Math.random() * 900000));
-  save();
-}
 Bank.build();
 bodyCls();
 if (S.me && linked()) { V.role = "student"; go("hub"); checkMe(); } else go("welcome");
