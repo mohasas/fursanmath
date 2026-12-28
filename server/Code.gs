@@ -84,12 +84,10 @@ var API = {
     if (!p.e) fail('nomail');
     var c = CacheService.getScriptCache(), last = +c.get('w' + q.id) || 0, wait = Math.ceil((last + 60000 - Date.now()) / 1000);
     if (wait > 0) fail('wait', wait);
-    var a = limit('mail|' + q.id, 8, 3600), b = limit('mail|all', 60, 21600);
     if (MailApp.getRemainingDailyQuota() < 2) fail('quota');
     var ch = secret().slice(0, 32), code = String(parseInt(secret().slice(0, 12), 16) % 1000000);
     while (code.length < 6) code = '0' + code;
     MailApp.sendEmail({ to: p.e, name: 'لعبة الرياضيات', subject: 'رمز الدخول إلى لعبة الرياضيات', body: mailText(p.n, code, q.r), htmlBody: mailHtml(p.n, code, q.r, info(q)) });
-    a.hit(); b.hit();
     c.put('w' + q.id, String(Date.now()), 60);
     c.put('o' + ch, JSON.stringify({ h: hash(ch + code), id: q.id, r: q.r, e: p.e, n: 0, x: Date.now() + 300000 }), 300);
     return { ok: 1, ch: ch, to: mask(p.e) };
