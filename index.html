@@ -531,7 +531,7 @@ button.op{font-size:inherit}
 @media (orientation:portrait){.cb{width:auto}.cb .row{flex-direction:column}}
 
 .ck{display:flex;align-items:center;margin-top:.9rem;font-size:1.35rem;text-align:right}.ck input{width:2rem;height:2rem;margin:0 0 0 .7rem;flex-shrink:0}
-.devs small{color:#c9d2f5}.ip{font-size:1.45rem;color:#ffcf5c;white-space:nowrap}
+.devs small{color:#c9d2f5}.ipc{display:flex;align-items:center}.ipc .ip{margin-right:.8rem}.ip{font-size:1.45rem;color:#ffcf5c;white-space:nowrap}
 .duo{max-width:62rem}
 
 .em{word-break:break-all}
@@ -2659,12 +2659,14 @@ function whenTxt(t) {
   return m < 6 ? "نشط الآن" : m < 60 ? "قبل " + countWord(m, "دقيقة", "دقيقتين", "دقائق", "دقيقة") : m < 1440 ? "قبل " + countWord(Math.floor(m / 60), "ساعة", "ساعتين", "ساعات", "ساعة") : "قبل " + countWord(Math.floor(m / 1440), "يوم", "يومين", "أيام", "يومًا");
 }
 function devTable(L) {
+  var all = V.ipa, e = V.ipe || {};
   return '<table class="tb devs"><tr><th>عنوان الشبكة IP</th><th>من</th><th>الجهاز</th><th>آخر ظهور</th><th></th></tr>' + L.map(function(d) {
-    return '<tr><td><b class="ip"><bdi dir="ltr">' + (d.ip ? esc(d.ip) : "غير معروف") + "</bdi></b></td><td><b>" + esc(d.n) + "</b><br><small>" + (d.r === "a" ? "مشرف" : d.r === "t" ? "معلم" : "طالب · " + N(esc(d.k))) + "</small></td><td>" + esc(d.d) + "<br><small>دخل " + dateStr(d.t0) + "</small></td><td>" + whenTxt(d.t1) + "</td><td>" + (d.me ? '<span class="tag gr">هذا الجهاز</span>' : btn("devdel", "حذف", { a: d.h, i: "no", c: "red" })) + "</td></tr>";
+    var on = all || e[d.h];
+    return '<tr><td>' + (d.ip ? '<div class="ipc">' + btn("ipeye", "", { a: d.h, i: on ? "eyeoff" : "eye", c: "only", t: on ? "إخفاء عنوان IP" : "إظهار عنوان IP" }) + '<b class="ip"><bdi dir="ltr">' + (on ? esc(d.ip) : "•••••••") + "</bdi></b></div>" : '<b class="ip">غير معروف</b>') + "</td><td><b>" + esc(d.n) + "</b><br><small>" + (d.r === "a" ? "مشرف" : d.r === "t" ? "معلم" : "طالب · " + N(esc(d.k))) + "</small></td><td>" + esc(d.d) + "<br><small>دخل " + dateStr(d.t0) + "</small></td><td>" + whenTxt(d.t1) + "</td><td>" + (d.me ? '<span class="tag gr">هذا الجهاز</span>' : btn("devdel", "حذف", { a: d.h, i: "no", c: "red" })) + "</td></tr>";
   }).join("") + "</table>";
 }
 function syncView() {
-  var L = V.devs, f = V.df || "all", c = { all: 0, a: 0, t: 0, s: 0 }, h = '<div class="box edge">' + syncLine() + '<div class="row">' + btn("devre", "تحديث", { i: "redo", c: "main" }) + (L && L.length > 1 ? btn("devall", f === "s" ? "إخراج كل أجهزة الطلاب" : f === "t" ? "إخراج كل أجهزة المعلمين" : "إخراج كل الأجهزة الأخرى", { i: "exit", c: "red" }) : "") + "</div></div>";
+  var L = V.devs, f = V.df || "all", c = { all: 0, a: 0, t: 0, s: 0 }, h = '<div class="box edge">' + syncLine() + '<div class="row">' + btn("devre", "تحديث", { i: "redo", c: "main" }) + btn("ipall", V.ipa ? "إخفاء كل عناوين IP" : "إظهار كل عناوين IP", { i: V.ipa ? "eyeoff" : "eye" }) + (L && L.length > 1 ? btn("devall", f === "s" ? "إخراج كل أجهزة الطلاب" : f === "t" ? "إخراج كل أجهزة المعلمين" : "إخراج كل الأجهزة الأخرى", { i: "exit", c: "red" }) : "") + "</div></div>";
   if (!L) return h + (V.derr ? '<div class="box alert">' + API_MSG.net + "</div>" : empty('<div class="spin"></div>جارٍ جلب الأجهزة…'));
   L.forEach(function(d) { c.all++; c[d.r]++; });
   L = L.filter(function(d) { return f === "all" || d.r === f; }).sort(function(a, b) { return b.me - a.me || b.t1 - a.t1; });
@@ -3006,6 +3008,7 @@ function go(name, keep) {
   if (V.role === "admin" && !linked() && !OPEN[name]) name = "mig";
   if (V.role === "student" && !STUD[name] && !OPEN[name]) name = "hub";
   if (OPEN[name]) { V.role = null; W = null; V.shw = false; V.eye = {}; V.vault = V.ppl = V.devs = null; }
+  if (!keep) { V.ipa = false; V.ipe = {}; } /* عناوين IP تعود مخفية كلما فُتحت الشاشة */
   if (name === "welcome") A.gen = (A.gen || 0) + 1;
   if (linked() && name !== V.scr && /^(history|ranks|board|stats|pstats|sync|prog|progs)$/.test(name) && Date.now() - Y.at > 1500) syncSoon(50);
   V.scr = name;
@@ -3453,9 +3456,15 @@ var ACT = {
     dialog("حذف " + esc(p.n) + "؟ يخرج من كل أجهزته ولا يستطيع الدخول.", "حذف", function() { busyDlg("جارٍ الحذف…"); api("sdel", { tok: token(), id: a }, function(o) { closeDlg(); if (o.e === "auth") sesDead(); else { toast(o.ok ? "حُذف " + esc(p.n) + "." : apiMsg(o)); loadPeople(); loadStaff(); } }); return false; });
   },
   devre: function() { loadDevs(); syncNow(); toast("جارٍ التحديث…"); }, devf: function(a) { V.df = a; refresh(); }, devmore: function() { V.dn = (V.dn || 60) + 60; refresh(); },
+  ipall: function() { V.ipa = !V.ipa; V.ipe = {}; refresh(); },
+  ipeye: function(a) {
+    V.ipe = V.ipe || {};
+    if (V.ipa) { V.devs.forEach(function(d) { V.ipe[d.h] = 1; }); V.ipa = false; }
+    V.ipe[a] = V.ipe[a] ? 0 : 1; refresh();
+  },
   devdel: function(a) {
     var d = V.devs.filter(function(x) { return x.h === a; })[0];
-    if (d) dialog("إخراج جهاز " + esc(d.n) + "؟<br>" + esc(d.d) + (d.ip ? ' · <bdi dir="ltr">' + esc(d.ip) + "</bdi>" : ""), "حذف الجهاز", function() { devKill({ h: a }); return false; });
+    if (d) dialog("إخراج جهاز " + esc(d.n) + "؟<br>" + esc(d.d) + (d.ip && (V.ipa || (V.ipe && V.ipe[a])) ? ' · <bdi dir="ltr">' + esc(d.ip) + "</bdi>" : ""), "حذف الجهاز", function() { devKill({ h: a }); return false; });
   },
   devall: function() { var f = V.df || "all"; dialog((f === "s" ? "إخراج كل أجهزة الطلاب" : f === "t" ? "إخراج كل أجهزة المعلمين" : f === "a" ? "إخراج كل أجهزة المشرفين الأخرى" : "إخراج كل الأجهزة ما عدا هذا الجهاز") + "؟ يلزمهم الدخول من جديد. النتائج لا تتأثر.", "إخراج", function() { devKill({ all: f }); return false; }); },
   scls2: function(a) { A.cls = a; go("sname"); },
