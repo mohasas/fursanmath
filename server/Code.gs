@@ -88,10 +88,10 @@ var API = {
     if (MailApp.getRemainingDailyQuota() < 2) fail('quota');
     var ch = secret().slice(0, 32), code = String(parseInt(secret().slice(0, 12), 16) % 1000000);
     while (code.length < 6) code = '0' + code;
-    send(p.e, 'رمز الدخول إلى لعبة الرياضيات', mailText(p.n, code, q.r), mailHtml(p.n, code, q.r, info(q)));
+    MailApp.sendEmail({ to: p.e, name: 'لعبة الرياضيات', subject: 'رمز الدخول إلى لعبة الرياضيات', body: mailText(p.n, code, q.r), htmlBody: mailHtml(p.n, code, q.r, info(q)) });
     a.hit(); b.hit();
     c.put('w' + q.id, String(Date.now()), 60);
-    c.put('o' + ch, JSON.stringify({ h: hash(ch + code), id: q.id, r: q.r, e: p.e, n: 0, x: Date.now() + 600000 }), 600);
+    c.put('o' + ch, JSON.stringify({ h: hash(ch + code), id: q.id, r: q.r, e: p.e, n: 0, x: Date.now() + 300000 }), 300);
     return { ok: 1, ch: ch, to: mask(p.e) };
   },
   verify: function(q) {
@@ -102,7 +102,7 @@ var API = {
       if (o.h !== hash(q.ch + q.c)) {
         o.n++;
         if (o.n >= 5) { c.remove(k); fail('old'); }
-        c.put(k, JSON.stringify(o), Math.max(1, Math.ceil((o.x - Date.now()) / 1000)));
+        c.put(k, JSON.stringify(o), 300);
         fail('code', 5 - o.n);
       }
       c.remove(k);
@@ -368,29 +368,13 @@ function setup() {
   console.log('OK: ' + API.staff().s.map(function(x) { return x.n + (x.m ? ' (إيميل)' : ' (بلا إيميل)'); }).join('، '));
 }
 
-/* إرسال مباشر من حساب Gmail. خدمة MailApp حفظت الرسالة في «المرسل» ولم تصل */
-function b64(t) { return Utilities.base64Encode(t, Utilities.Charset.UTF_8); }
-function send(to, subject, text, html) {
-  var b = 'b' + secret().slice(0, 20), lines = function(t) { return b64(t).replace(/.{76}/g, '$&\r\n'); };
-  var m = ['From: =?UTF-8?B?' + b64('لعبة الرياضيات') + '?= <' + Session.getEffectiveUser().getEmail() + '>', 'To: ' + to, 'Subject: ' + '=?UTF-8?B?' + b64(subject) + '?=', 'MIME-Version: 1.0', 'Content-Type: multipart/alternative; boundary="' + b + '"', '',
-    '--' + b, 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', lines(text),
-    '--' + b, 'Content-Type: text/html; charset=UTF-8', 'Content-Transfer-Encoding: base64', '', lines(html), '--' + b + '--', ''].join('\r\n');
-  Gmail.Users.Messages.send({ raw: Utilities.base64EncodeWebSafe(m, Utilities.Charset.UTF_8) }, 'me');
-}
-/* تجربة من المحرر: ترسل رسالة إلى أول شخص له بريد */
-function testMail() {
-  var s = get('srv/staff') || {}, L = Object.keys(s).map(function(k) { return s[k]; }).filter(function(p) { return p.e; }).sort(function(a, b) { return a.o - b.o; });
-  send(L[0].e, 'تجربة بريد لعبة الرياضيات', 'وصلت رسالة التجربة. البريد يعمل.', '<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;font-size:18px">وصلت رسالة التجربة. البريد يعمل.</div>');
-  console.log('OK: أُرسلت إلى ' + mask(L[0].e));
-}
-
 function mask(e) { var a = e.split('@'); return a[0].slice(0, 2) + '•••' + a[0].slice(-2) + '@' + a[1]; }
 function roleName(r) { return r === 'a' ? 'المشرف' : 'المعلم'; }
-function mailText(n, c, r) { return 'أهلًا ' + n + '،\n\nرمز الدخول إلى وضع ' + roleName(r) + ': ' + c + '\n\nصالح 10 دقائق. إذا لم تطلبه فتجاهل الرسالة، ولا تعطه أحدًا.'; }
+function mailText(n, c, r) { return 'أهلًا ' + n + '،\n\nرمز الدخول إلى وضع ' + roleName(r) + ': ' + c + '\n\nصالح 5 دقائق. إذا لم تطلبه فتجاهل الرسالة، ولا تعطه أحدًا.'; }
 function mailHtml(n, c, r, i) {
   function h(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
   return '<div dir="rtl" style="font-family:Tahoma,Arial,sans-serif;max-width:460px;margin:auto;background:#151e4e;color:#fff;border-radius:16px;padding:28px;text-align:center">' +
     '<div style="font-size:22px;font-weight:bold;color:#ffcf5c">لعبة الرياضيات</div><p style="font-size:16px">أهلًا ' + h(n) + '، هذا رمز الدخول إلى وضع ' + roleName(r) + '</p>' +
     '<div dir="ltr" style="font-size:40px;font-weight:bold;letter-spacing:10px;background:#0a1030;border-radius:12px;padding:16px">' + c + '</div>' +
-    '<p style="font-size:14px;color:#c9d2f5">صالح ' + '10 دقائق.' + (i.d ? '<br>الجهاز: ' + h(i.d) : '') + '<br>إذا لم تطلبه فتجاهل الرسالة، ولا تعطه أحدًا.</p></div>';
+    '<p style="font-size:14px;color:#c9d2f5">صالح ' + '5 دقائق.' + (i.d ? '<br>الجهاز: ' + h(i.d) : '') + '<br>إذا لم تطلبه فتجاهل الرسالة، ولا تعطه أحدًا.</p></div>';
 }
