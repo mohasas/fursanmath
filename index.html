@@ -2346,7 +2346,7 @@ function pinView() {
   for (i = 1; i <= 9; i++) k += btn("pk", String(i), { a: i });
   k += btn("pk", "", { a: "del", i: "back", c: "red", t: "مسح" }) + btn("pk", "0", { a: 0 }) + btn("pk", "", { a: "clr", i: "no", t: "مسح الكل" });
   if (!ot && A.who) c = '<p class="whois">' + ic("cap") + " <b>" + esc(A.who.name) + "</b> · فصل " + N(esc(A.who.cls)) + "</p>";
-  if (ot) c = '<p class="whois">' + ic(A.r === "a" ? "shield" : "teach") + " <b>" + esc(A.p.n) + '</b></p><p class="note">أُرسل الرمز إلى <bdi dir="ltr">' + esc(A.to) + "</bdi>، وهو صالح " + N(5) + " دقائق. إذا لم تجده فابحث في الرسائل غير المرغوبة.</p>";
+  if (ot) c = '<p class="whois">' + ic(A.r === "a" ? "shield" : "teach") + " <b>" + esc(A.p.n) + '</b></p><p class="note">أُرسل الرمز إلى <bdi dir="ltr">' + esc(A.to) + "</bdi>، وهو صالح " + N(5) + " دقائق.</p><p class="note"><b>لم يصلك؟ افتح مجلد «الرسائل غير المرغوب فيها» (Spam) في بريدك، ثم اضغط على الرسالة «ليست غير مرغوب فيها» لتصلك الرموز القادمة في الوارد.</b></p>";
   return '<div class="pinbox"><h2>' + (ot ? "اكتب الرمز الذي وصلك" : "رمزك الخاص") + "</h2>" + (ot ? "" : '<p class="note">' + N(8) + " أرقام</p>") + c + '<div class="dots' + (A.shake ? " shake" : "") + (A.show || ot ? " show" : "") + '">' + d + "</div>" +
     (ot ? '<div class="row pe">' + btn("ownt", A.own ? "جهازي الخاص: ابقَ داخلًا " + N(30) + " يومًا" : "جهاز مشترك أو سبورة: لا تحفظ الدخول", { i: A.own ? "ok" : "lock", c: A.own ? "main" : "" }) + "</div>" : '<div class="row pe">' + btn("pshow", A.show ? "إخفاء الرمز" : "إظهار الرمز", { i: A.show ? "eyeoff" : "eye" }) + "</div>") +
     '<p id="pinmsg">' + (A.busy ? '<span class="dot mid"></span>جارٍ التحقق…' : A.msg) + '</p><div class="pinpad' + (A.busy ? " off" : "") + '">' + k + "</div>" +
